@@ -1,0 +1,227 @@
+# Milestones — Agent Village
+
+**PRD :** [`prd.md`](./prd.md)
+**RFC :** [`rfc.md`](./rfc.md)
+
+Dix jalons. M0 est bloquant : ses mesures peuvent invalider des choix de §3.5 et §3.7 du RFC. M3 et M4 sont parallélisables une fois M2 fermé ; tout le reste est séquentiel.
+
+**Ces jalons ne sont pas des livraisons.** La livraison est en un bloc (décision actée au PRD) : rien n'est mis entre les mains de l'utilisateur avant M9. Ce sont des points de vérification internes — chacun doit être vérifiable seul, sinon on découvre les erreurs de conception à la fin, quand elles coûtent le plus cher.
+
+**Definition of done, valable pour chaque jalon :**
+1. `node --test` passe.
+2. Aucune dépendance ajoutée hors du jeu validé (`@lydell/node-pty`, `xterm.js`, `node:sqlite`). Toute nouvelle dépendance est une décision à consigner au RFC §4.
+3. Le daemon démarre et s'arrête proprement, sans processus ni verrou orphelin — dès M2.
+4. Aucune erreur en console du navigateur — dès M3.
+
+Sans ces quatre, le jalon n'est pas fermé.
+
+Taille relative : **S** = quelques fichiers, mécanique · **M** = logique nouvelle à tester · **L** = logique nouvelle + surface d'intégration large.
+
+**Ordre :** `M0 → M1 → M2 → (M3 ∥ M4) → M5 → M6 → M7 → M8 → M9`
+
+---
+
+## M0 — Mesures de risque
+
+**Taille :** S · **Dépend de :** rien
+
+Ne contient aucune ligne de produit. À faire en premier parce que deux décisions du RFC reposent sur des hypothèses non vérifiées, et que les invalider après M6 coûterait le double.
+
+Dépôt cobaye : n'importe quel monorepo pnpm, y compris jetable. Rien n'est modifié dans l'arbre de travail existant.
+
+- [ ] Mesurer `git worktree add` + `pnpm install --prefer-offline --frozen-lockfile` sur un gros monorepo pnpm. **Chronométrer et consigner le chiffre dans le RFC §3.7.**
+- [ ] Mesurer l'espace disque réel consommé par un worktree une fois installé (liens matériels du store pnpm : vérifier qu'ils fonctionnent, ne pas le supposer).
+- [ ] Si le total dépasse ~30 s : documenter le repli « workspace partagé » comme option par manager, et amender §3.7.
+- [ ] Capturer une vraie invite de permission Claude Code dans un PTY. **Sauvegarder le flux brut, échappements ANSI compris**, en fixture.
+- [ ] Figer les motifs de détection de §3.5 à partir de cette capture, pas de mémoire.
+- [ ] Mesurer le délai réel entre la fin de la sortie et l'affichage de l'invite, pour calibrer le silence de 800 ms.
+- [ ] Copier 3 transcripts en fixtures **anonymisées** (chemins et contenus de messages remplacés) : une session à dix sous-agents, une sans aucun sous-agent, une interrompue en plein appel d'outil.
+
+**Acceptation :** deux chiffres consignés (temps d'embauche, espace disque), un jeu de motifs d'invite issu d'une capture réelle, trois fixtures anonymisées au dépôt. Si le temps d'embauche invalide le critère « 15 secondes » du PRD, le RFC est amendé **avant** M1.
+
+---
+
+## M1 — Lecteur de transcripts
+
+**Taille :** M · **Dépend de :** M0 (fixtures)
+
+Aucun processus, aucun serveur, aucun réseau. Une fonction pure : des fichiers en entrée, un état en sortie. C'est le module dont tout le reste dépend, et le seul qui touche au format `.jsonl`.
+
+- [ ] `src/claude/transcripts.mjs` — `readTail()` : 256 Ko, rejet de la première ligne partielle, gestion du fichier plus court que la fenêtre.
+- [ ] Cache invalidé sur `(mtimeMs, size)`. Un fichier inchangé n'est jamais reparsé.
+- [ ] Digestion en un passage : `Map` des `tool_use`, `Set` des `tool_result`, `pending` par différence.
+- [ ] Dérivation d'état — implémenter la table §3.3 ligne à ligne.
+- [ ] `shortLabel(name, input)` pour chaque outil connu (`Bash`, `Read`, `Edit`, `Write`, `Grep`, `Glob`, `Agent`, `SendMessage`, `WebSearch`, `WebFetch`, `Skill`), repli sur le nom d'outil.
+- [ ] Lecture des `.meta.json` de sous-agents : `name`, `description`, `customAgentType`, `model`, `color`.
+- [ ] Localisation d'une session par uuid : `~/.claude/projects/*/<uuid>.jsonl` et son dossier `subagents/`.
+- [ ] Tests contre les trois fixtures.
+- [ ] **Tests de robustesse** : ligne tronquée, JSON invalide, `type` inconnu, `message.content` en chaîne au lieu de tableau, fichier vide, fichier absent. Le parseur ne lève jamais.
+- [ ] Test de la fenêtre de queue : couper une fixture au milieu d'un tour et vérifier que l'appariement reste correct.
+
+**Acceptation :** sur les trois fixtures, l'état dérivé est exact ; aucune des six entrées malformées ne fait lever ; une fixture de 2 Mo est digérée en moins de 50 ms.
+
+---
+
+## M2 — Socle du daemon
+
+**Taille :** L · **Dépend de :** M1
+
+Le daemon devient un processus réel qui écoute. **Les gardes de sécurité sont dans ce jalon, pas dans un jalon final** : un socle qui écoute sans garde est un socle qu'on oublie de refermer.
+
+- [ ] `src/store/db.mjs` — `node:sqlite`, schéma `societies` + `managers` du RFC §3.8, suppression de l'`ExperimentalWarning`.
+- [ ] `src/daemon/daemon.mjs` — CLI `start` / `stop` / `status`, verrou par fichier PID dans `~/.agent-village/`, refus si un daemon vit déjà.
+- [ ] `src/daemon/http.mjs` — écoute sur `127.0.0.1` **exclusivement**, jamais `0.0.0.0`. Vérifier par un test qui tente une connexion depuis une autre interface.
+- [ ] **Validation `Origin` et `Host`** sur toute requête HTTP et sur la poignée de main WebSocket. Tout `Host` autre que `127.0.0.1:<port>` est rejeté.
+- [ ] **Jeton de session** généré au démarrage, écrit dans `~/.agent-village/token` en permissions restreintes, exigé à la connexion WebSocket.
+- [ ] `src/claude/watcher.mjs` — sondage des mtimes à 1 Hz. Pas de `fs.watch` récursif (§4).
+- [ ] `src/daemon/protocol.mjs` — `world` à la connexion, `patch` si et seulement si l'état sérialisé a changé.
+- [ ] Test : un client WebSocket reçoit `world` puis des `patch` quand une session externe évolue.
+- [ ] Test : connexion refusée sans jeton ; refusée avec un `Host` étranger.
+
+**Acceptation :** `agent-village start` puis `status` répond ; un client autorisé reçoit l'état des sessions Claude Code réellement en cours sur la machine ; un client sans jeton ou avec un `Host` forgé est fermé. `stop` ne laisse ni processus ni verrou.
+
+---
+
+## M3 — Le village en lecture
+
+**Taille :** L · **Dépend de :** M2 · **Parallélisable avec M4**
+
+Premier rendu. À ce stade le village ne montre que les sessions lancées hors de l'app — c'est suffisant pour valider toute la chaîne d'affichage avant d'y ajouter le pilotage.
+
+- [ ] `public/index.html` + service des assets depuis le disque. **Aucun CDN** — `xterm.js` viendra du disque en M7.
+- [ ] `public/character.js` — personnage SVG inline, props `state` et `color`. Un seul composant pour manager et sous-agent, la distinction est une variante de taille.
+- [ ] Une animation par état : `working` en mouvement continu, `thinking` respire, `idle` grisé immobile, `blocked` lève la main + bulle `?`, `done` assis.
+- [ ] `public/village.js` — boucle de rendu avec **réconciliation par `id`**. Les éléments DOM sont réutilisés, jamais reconstruits : sinon les animations CSS redémarrent à chaque tick.
+- [ ] Groupement visuel : société = panneau, manager + sa grappe de sous-agents = groupe solidaire.
+- [ ] Densité : case de 72 px, cible de 30 agents lisibles simultanément.
+- [ ] Test de charge : 40 agents synthétiques, mesurer les images par seconde.
+- [ ] Test de non-régression d'animation : sur trois ticks consécutifs sans changement d'état, vérifier qu'aucune animation n'est réinitialisée.
+
+**Acceptation :** les sessions Claude Code en cours sur la machine apparaissent et bougent en temps réel ; 40 agents tiennent 60 fps ; l'état de la flotte est lisible sans lire un mot.
+
+---
+
+## M4 — Sociétés
+
+**Taille :** M · **Dépend de :** M2 · **Parallélisable avec M3**
+
+- [ ] `src/git/repo.mjs` — lecture de `origin`, de la branche par défaut, validation que le chemin est bien un dépôt git.
+- [ ] Ajout par **dossier local** : sélection d'un chemin, aucun clone, le dépôt principal n'est jamais modifié par l'app.
+- [ ] Ajout par **URL GitHub** : clone dans `~/.agent-village/societies/<nom>`.
+- [ ] Persistance en base, rechargement au démarrage du daemon.
+- [ ] Gestion des cas d'erreur : chemin qui n'est pas un dépôt, URL injoignable, dépôt déjà ajouté, dépôt sans `origin` (légitime — un dépôt purement local reste une société valide).
+- [ ] Messages `society:add` / `society:remove` au protocole.
+
+**Acceptation :** ajouter un dépôt local et un dépôt cloné depuis une URL ; les deux survivent à un redémarrage du daemon ; les cinq cas d'erreur produisent un message lisible, jamais une exception non gérée.
+
+---
+
+## M5 — Workspaces git
+
+**Taille :** M · **Dépend de :** M4, M0
+
+Isolation seule, sans lancement de session. Le jalon qui rend la parallélisation possible.
+
+- [ ] `src/git/worktree.mjs` — `git worktree add <dir> -b <branch> <defaultBranch>`, **arguments en tableau, jamais d'interpolation de chaîne** : une mission est du texte utilisateur qui finit près d'un nom de branche.
+- [ ] Nommage : `village/<slug-de-mission>-<6 hex>`. Tester avec une mission contenant accents, espaces, barres obliques et guillemets.
+- [ ] Installation des dépendances selon la stratégie retenue en M0.
+- [ ] Détection d'arbre sale, détection de branche non fusionnée.
+- [ ] Suppression **gardée** : refusée sur arbre sale ou branche non fusionnée, sauf confirmation explicite portant le décompte des fichiers perdus.
+- [ ] Diff de fin de mission : `git diff --stat <base>...HEAD` (trois points — ce que le manager a fait, pas ce que la base a bougé) + `git log --oneline`.
+- [ ] Test : deux worktrees simultanés sur le même dépôt, écriture dans le même fichier depuis les deux, aucun conflit.
+
+**Acceptation :** trois worktrees coexistent sur un dépôt, chacun sur sa branche ; la suppression d'un arbre sale est refusée ; une mission contenant `../` ou des guillemets produit un nom de branche valide et inoffensif.
+
+---
+
+## M6 — Embauche et sessions
+
+**Taille :** L · **Dépend de :** M5
+
+Le moment où un personnage naît d'une phrase.
+
+- [ ] `src/claude/session.mjs` — `crypto.randomUUID()` **avant** le spawn, passé en `--session-id`.
+- [ ] Spawn via PTY : `claude --session-id <uuid> --name <label> <mission>`, `cwd` = le worktree.
+- [ ] **Mode permissions normal.** Jamais `--dangerously-skip-permissions` : bypasser supprimerait la moitié des blocages à afficher (§4).
+- [ ] `src/claude/pty.mjs` — pool d'un PTY par manager, propriété du daemon, indépendant de toute connexion navigateur.
+- [ ] Buffer circulaire de 256 Ko par PTY.
+- [ ] Liaison au transcript par recherche d'uuid, avec **délai de grâce de 15 s** avant `crashed` (le fichier n'existe pas immédiatement après le spawn).
+- [ ] Message `manager:hire` : mission en entrée, worktree + branche + session en sortie.
+- [ ] Message `manager:stop`.
+- [ ] Apparition automatique des sous-agents dès l'écriture de leur `.meta.json`, avant même leur première action.
+- [ ] Test : embaucher deux managers sur la même société simultanément, vérifier qu'aucun ne récupère le transcript de l'autre.
+
+**Acceptation :** écrire une mission fait apparaître un personnage au travail dans le bon worktree, en moins du temps mesuré en M0 ; ses sous-agents apparaissent autour de lui quand il en crée ; deux embauches simultanées ne se mélangent pas.
+
+---
+
+## M7 — Terminal interactif
+
+**Taille :** M · **Dépend de :** M6
+
+L'exigence dure du PRD : reprendre la main au clavier.
+
+- [ ] `xterm.js` servi depuis le disque, jamais depuis un CDN.
+- [ ] `public/terminal.js` — attachement au clic sur un personnage.
+- [ ] **Rejeu du buffer** d'un bloc à l'attachement : l'historique visuel est là même en ouvrant la fenêtre une heure après le lancement.
+- [ ] `pty:input` — la frappe clavier arrive au PTY.
+- [ ] `pty:resize` — taille fixe `120×34` par défaut ; un client qui demande explicitement une autre taille l'impose. On ne suit pas la fenêtre du navigateur (reflow permanent si deux onglets diffèrent).
+- [ ] **Détachement ≠ arrêt.** Fermer l'onglet laisse le PTY vivant.
+- [ ] Attachement multiple : deux onglets sur le même terminal reçoivent le même flux.
+- [ ] Test : taper une commande, détacher, rattacher, vérifier que la sortie produite pendant le détachement est présente.
+
+**Acceptation :** cliquer un personnage ouvre son vrai terminal ; on y répond à une question et on valide une permission ; fermer l'onglet n'interrompt rien ; le rattachement restitue l'historique.
+
+---
+
+## M8 — Blocages et notifications
+
+**Taille :** M · **Dépend de :** M7, M1
+
+Le cœur de la valeur. Tout ce qui précède existe pour rendre ce jalon possible.
+
+- [ ] Détection **question** depuis le transcript : `AskUserQuestion` en attente, libellé construit depuis les `header`.
+- [ ] Détection **permission** depuis le flux du PTY : motifs figés en M0, déclenchement après le silence calibré en M0. Le silence est la condition discriminante — un agent qui produit encore du texte n'attend pas.
+- [ ] Sortie de l'état `blocked` dès que le flux reprend ou que le résultat d'outil apparaît.
+- [ ] `src/notify/alerts.mjs` — hash de blocage (`managerId` + nature + libellé).
+- [ ] **Dédoublonnage sur transition de hash uniquement.** Sans cela un agent bloqué dix minutes émet six cents notifications.
+- [ ] Web Notifications API, permission demandée au premier geste utilisateur.
+- [ ] Son distinct selon `question` ou `permission`.
+- [ ] Accumulation côté daemon quand aucune page n'est ouverte, rejeu en résumé à la reconnexion (« 3 agents t'attendent »).
+- [ ] Mise en évidence visuelle : le personnage lève la main, le contour de sa société pulse.
+- [ ] Test : provoquer une question et une permission, mesurer le délai de détection.
+
+**Acceptation :** un agent bloqué est signalé en **moins de 30 secondes** (critère de succès n°1 du PRD), une seule notification par blocage, et fermer puis rouvrir la page restitue les blocages en attente.
+
+---
+
+## M9 — Fin de mission et résilience
+
+**Taille :** M · **Dépend de :** M6
+
+Ce qui transforme une démo en outil qu'on laisse tourner.
+
+- [ ] Panneau de fin de mission : `--stat`, liste des commits, diff complet à la demande.
+- [ ] Bouton de suppression du workspace, avec la garde de M5. **Jamais automatique.**
+- [ ] Réconciliation au démarrage du daemon : tout manager en base sans processus vivant passe en `orphan`.
+- [ ] Personnage `orphan` assis, avec un bouton **Réveiller**.
+- [ ] Réveil : `claude --resume <sessionId>` dans le même worktree, nouveau PTY, la session reprend où elle s'était arrêtée.
+- [ ] Nettoyage des PTY et du verrou à l'arrêt du daemon.
+- [ ] Test : tuer le daemon brutalement pendant que trois managers travaillent, relancer, vérifier les trois en `orphan`, en réveiller un et vérifier qu'il poursuit sa mission.
+
+**Acceptation :** tuer le daemon puis le relancer ne perd aucun travail ; un manager réveillé reprend sa conversation ; aucun processus orphelin ne survit à `stop`.
+
+---
+
+## Vérification finale, avant de considérer le produit livré
+
+Reprise directe des critères de succès du PRD. Aucun n'est vérifié par un jalon isolé.
+
+- [ ] Un agent bloqué est repéré en moins de 30 s.
+- [ ] Trois managers tournent en parallèle sur le même dépôt, sur trois branches, sans un seul conflit de fichier.
+- [ ] L'état complet de la flotte est compréhensible en une seconde, sans lire de texte.
+- [ ] Lancer un nouveau chantier prend moins de 15 s.
+- [ ] La fenêtre peut être fermée une demi-journée : à la réouverture, le travail a avancé.
+- [ ] Une semaine d'usage réel sans rouvrir un terminal hors de l'app.
+
+Le dernier critère est le seul qui compte vraiment, et le seul qu'aucun test automatique ne couvre.

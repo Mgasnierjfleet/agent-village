@@ -1,0 +1,20 @@
+{
+  "name": "agent-village",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Visual village of your running Claude Code agents",
+  "type": "module",
+  "bin": {
+    "agent-village": "./server.mjs"
+  },
+  "scripts": {
+    "start": "node server.mjs",
+    "dev": "node --watch server.mjs"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "@lydell/node-pty": "^1.2.0-beta.14"
+  }
+}
