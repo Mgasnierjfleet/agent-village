@@ -7,7 +7,26 @@
  */
 import { createCharacter, updateCharacter } from './character.js';
 
-const TOKEN = new URLSearchParams(location.search).get('token') ?? '';
+/**
+ * Token handling.
+ *
+ * The page itself is served without a token — it has to be, since the browser
+ * navigates to it before it can prove anything. Only the API is guarded. That
+ * asymmetry made opening the URL without `?token=` produce a fully rendered
+ * interface that silently did nothing: empty village, no error, 401 on the
+ * first click.
+ *
+ * So the token is remembered for the tab, stripped from the address bar once
+ * stored (it has no business sitting in history or in a screenshot), and its
+ * absence is reported loudly rather than left to look like an empty village.
+ */
+const urlToken = new URLSearchParams(location.search).get('token');
+if (urlToken) {
+	sessionStorage.setItem('av-token', urlToken);
+	history.replaceState(null, '', location.pathname);
+}
+const TOKEN = urlToken ?? sessionStorage.getItem('av-token') ?? '';
+
 const village = document.getElementById('village');
 const countsEl = document.getElementById('counts');
 const linkEl = document.getElementById('link');
@@ -206,6 +225,11 @@ async function send(message) {
 		headers: { 'content-type': 'application/json' },
 		body: JSON.stringify(message),
 	});
+	if (res.status === 401 || res.status === 403) {
+		// "HTTP 401" tells the user nothing they can act on.
+		showAuthBanner();
+		return { ok: false, error: 'jeton invalide — rouvre la page via « node server.mjs url »' };
+	}
 	if (!res.ok) return { ok: false, error: `HTTP ${res.status}` };
 	return res.json();
 }
@@ -256,6 +280,41 @@ village.addEventListener('click', async (e) => {
 
 // ------------------------------------------------------------------------ stream
 
+/**
+ * Check credentials before opening the stream.
+ *
+ * EventSource does not expose the HTTP status: a 401 surfaces as a generic
+ * `error` and it retries forever, which is indistinguishable from a daemon
+ * that is merely down. One plain fetch first tells us which it is.
+ */
+async function checkAuth() {
+	try {
+		const r = await fetch(`/api/world?token=${encodeURIComponent(TOKEN)}`);
+		if (r.status === 401 || r.status === 403) return false;
+		return true;
+	} catch {
+		return true; // daemon unreachable is a different problem; let the stream report it
+	}
+}
+
+function showAuthBanner() {
+	linkEl.textContent = 'non authentifié';
+	linkEl.className = '';
+	const box = document.createElement('div');
+	box.className = 'authwall';
+	box.innerHTML = `
+		<h2>Jeton manquant ou invalide</h2>
+		<p>
+			Cette page se charge sans jeton, mais l’API le refuse — d’où un village
+			vide et des actions sans effet.
+		</p>
+		<p>Récupère l’URL complète :</p>
+		<pre>node server.mjs url</pre>
+		<p class="dim">Le jeton est aussi lisible dans <code>~/.agent-village/token</code>.</p>`;
+	village.replaceChildren(box);
+	document.getElementById('add-toggle').disabled = true;
+}
+
 function connect() {
 	const es = new EventSource(`/api/stream?token=${encodeURIComponent(TOKEN)}`);
 	es.addEventListener('open', () => {
@@ -283,4 +342,4 @@ function connect() {
 	});
 }
 
-connect();
+checkAuth().then((ok) => (ok ? connect() : showAuthBanner()));

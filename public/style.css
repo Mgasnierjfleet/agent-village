@@ -337,6 +337,30 @@ body {
 
 .empty { color: var(--dim); padding: 40px 18px; grid-column: 1 / -1; }
 
+.authwall {
+	grid-column: 1 / -1;
+	max-width: 620px;
+	margin: 40px auto;
+	padding: 22px 26px;
+	background: var(--panel);
+	border: 1px solid var(--amber);
+	border-radius: 12px;
+}
+.authwall h2 { margin: 0 0 10px; font-size: 15px; color: var(--amber); }
+.authwall p { margin: 0 0 10px; }
+.authwall pre {
+	background: var(--bg);
+	border: 1px solid var(--line);
+	border-radius: 6px;
+	padding: 9px 12px;
+	margin: 0 0 10px;
+	font-size: 12.5px;
+	overflow-x: auto;
+}
+.authwall .dim { color: var(--dim); font-size: 12px; margin: 0; }
+.authwall code { background: var(--bg); padding: 1px 5px; border-radius: 4px; }
+#add-toggle:disabled { opacity: 0.4; cursor: default; }
+
 @media (prefers-reduced-motion: reduce) {
 	.rig, .arm, .bubble, .zzz { animation: none !important; }
 }
