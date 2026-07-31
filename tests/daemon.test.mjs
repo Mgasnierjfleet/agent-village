@@ -45,9 +45,12 @@ test('the Origin allowlist blocks other pages', () => {
 	assert.equal(isAllowedOrigin(`http://127.0.0.1:${PORT + 1}`, PORT), false);
 });
 
-test('an absent Origin is tolerated for navigation, refused for actions', () => {
-	assert.ok(isAllowedOrigin(undefined, PORT, { required: false }));
-	assert.equal(isAllowedOrigin(undefined, PORT, { required: true }), false);
+test('an absent Origin is tolerated — browsers omit it on same-origin GET', () => {
+	// Requiring it turned every real page request into a 403 while every curl
+	// test passed, because the tests sent a header no browser sends.
+	assert.ok(isAllowedOrigin(undefined, PORT));
+	assert.ok(isAllowedOrigin('', PORT));
+	assert.equal(isAllowedOrigin(undefined, PORT, { required: true }), false, 'opt-in still works');
 });
 
 // ------------------------------------------------------------------- tokens
@@ -85,6 +88,18 @@ test('admit refuses on host, then origin, then token', () => {
 			req({ host: `127.0.0.1:${PORT}`, origin: `http://127.0.0.1:${PORT}` }, '/api/world?token=tok'),
 			base,
 		),
+		null,
+	);
+});
+
+test('admit accepts the exact request a browser makes: no Origin at all', () => {
+	// The regression that shipped: this is what Chrome sends for a same-origin
+	// GET, and it was answered with 403 for the entire life of the daemon.
+	assert.equal(
+		admit({ headers: { host: `127.0.0.1:${PORT}` }, url: '/api/world?token=tok' }, {
+			port: PORT,
+			token: 'tok',
+		}),
 		null,
 	);
 });
@@ -234,6 +249,36 @@ test('the API refuses a forged Host — the DNS rebinding defence', async () => 
 			}),
 			200,
 		);
+	});
+});
+
+test('a same-origin GET carries no Origin at all — and must be accepted', async () => {
+	// Faithful reproduction of what Chrome sends. Every fetch()-based test in
+	// this file attaches an Origin header, which is why they all passed while
+	// the real page got 403 on every single call.
+	await withServer(async ({ token }) => {
+		assert.equal(
+			await rawRequest({ host: `127.0.0.1:${PORT}`, extra: [`X-Av-Token: ${token}`] }),
+			200,
+		);
+	});
+});
+
+test('a cross-origin GET is still refused — there the browser does send Origin', async () => {
+	await withServer(async ({ token }) => {
+		assert.equal(
+			await rawRequest({
+				host: `127.0.0.1:${PORT}`,
+				extra: ['Origin: https://evil.example.com', `X-Av-Token: ${token}`],
+			}),
+			403,
+		);
+	});
+});
+
+test('no Origin does not excuse a missing token', async () => {
+	await withServer(async () => {
+		assert.equal(await rawRequest({ host: `127.0.0.1:${PORT}` }), 401);
 	});
 });
 

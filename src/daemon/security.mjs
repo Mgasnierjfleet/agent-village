@@ -26,10 +26,18 @@ export function isAllowedHost(host, port) {
 }
 
 /**
- * 2. Origin allowlist — blocks cross-site requests from any other page.
+ * 2. Origin allowlist — validated when present, never required.
  *
- * Absent Origin is accepted only where the browser genuinely omits it: a
- * top-level navigation. Callers pass `required: true` for anything that acts.
+ * Browsers omit Origin on same-origin GET requests. Requiring it made every
+ * call from the real page a 403 while every curl test passed, because the
+ * tests sent an Origin header no browser actually sends. Code and tests agreed
+ * with each other and both were wrong about the client.
+ *
+ * Validating only when present is still sound: a hostile page doing fetch or
+ * XHR is cross-origin, so the browser *does* attach Origin and the request is
+ * refused. What slips through without one — a form POST, an <img> GET — cannot
+ * read the response and cannot guess the token. The token is the guard here;
+ * Origin is the extra lock, and Host is what stops rebinding.
  */
 export function isAllowedOrigin(origin, port, { required = false } = {}) {
 	if (origin === undefined || origin === null || origin === '') return !required;
@@ -75,7 +83,7 @@ export function tokenMatches(a, b) {
  * Single entry point for request admission.
  * Returns null when allowed, or {status, message} when refused.
  */
-export function admit(req, { port, token, requireToken = true, requireOrigin = true }) {
+export function admit(req, { port, token, requireToken = true, requireOrigin = false }) {
 	if (!isAllowedHost(req.headers.host, port)) {
 		return { status: 403, message: 'bad host' };
 	}
