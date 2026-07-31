@@ -1,0 +1,310 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import os from 'node:os';
+import net from 'node:net';
+
+import {
+	isAllowedHost,
+	isAllowedOrigin,
+	tokenMatches,
+	loadOrCreateToken,
+	isInside,
+	admit,
+} from '../src/daemon/security.mjs';
+import { openDb } from '../src/store/db.mjs';
+import { createServer } from '../src/daemon/http.mjs';
+import { buildWorld, colorFor, prettyProjectName, worldFingerprint } from '../src/model/world.mjs';
+
+const PORT = 7999;
+const scratch = () => fs.mkdtempSync(path.join(os.tmpdir(), 'av-'));
+
+// -------------------------------------------------------------- host / origin
+
+test('the Host allowlist accepts only loopback', () => {
+	assert.ok(isAllowedHost(`127.0.0.1:${PORT}`, PORT));
+	assert.ok(isAllowedHost(`localhost:${PORT}`, PORT));
+	assert.ok(isAllowedHost(`LOCALHOST:${PORT}`, PORT), 'host is case-insensitive');
+	assert.ok(isAllowedHost(`[::1]:${PORT}`, PORT));
+});
+
+test('DNS rebinding is refused: the connection is local, the Host is not', () => {
+	// The attack resolves an attacker domain to 127.0.0.1, so the socket really
+	// is loopback. Only the Host header betrays it.
+	assert.equal(isAllowedHost(`evil.example.com:${PORT}`, PORT), false);
+	assert.equal(isAllowedHost(`127.0.0.1.evil.com:${PORT}`, PORT), false);
+	assert.equal(isAllowedHost(`127.0.0.1:${PORT + 1}`, PORT), false, 'wrong port');
+	assert.equal(isAllowedHost('', PORT), false);
+	assert.equal(isAllowedHost(undefined, PORT), false);
+});
+
+test('the Origin allowlist blocks other pages', () => {
+	assert.ok(isAllowedOrigin(`http://127.0.0.1:${PORT}`, PORT));
+	assert.equal(isAllowedOrigin('https://evil.example.com', PORT), false);
+	assert.equal(isAllowedOrigin(`http://127.0.0.1:${PORT + 1}`, PORT), false);
+});
+
+test('an absent Origin is tolerated for navigation, refused for actions', () => {
+	assert.ok(isAllowedOrigin(undefined, PORT, { required: false }));
+	assert.equal(isAllowedOrigin(undefined, PORT, { required: true }), false);
+});
+
+// ------------------------------------------------------------------- tokens
+
+test('token comparison rejects mismatches and differing lengths', () => {
+	assert.ok(tokenMatches('abc', 'abc'));
+	assert.equal(tokenMatches('abc', 'abd'), false);
+	assert.equal(tokenMatches('abc', 'abcd'), false);
+	assert.equal(tokenMatches('', ''), true);
+	assert.equal(tokenMatches(null, 'abc'), false);
+});
+
+test('the token is created once and reused', () => {
+	const dir = scratch();
+	const a = loadOrCreateToken(dir);
+	const b = loadOrCreateToken(dir);
+	assert.equal(a, b);
+	assert.ok(a.length >= 32);
+});
+
+test('admit refuses on host, then origin, then token', () => {
+	const base = { port: PORT, token: 'tok' };
+	const req = (headers, url = '/api/world') => ({ headers, url });
+	assert.equal(admit(req({ host: 'evil.com' }), base).status, 403);
+	assert.equal(
+		admit(req({ host: `127.0.0.1:${PORT}`, origin: 'https://evil.com' }), base).status,
+		403,
+	);
+	assert.equal(
+		admit(req({ host: `127.0.0.1:${PORT}`, origin: `http://127.0.0.1:${PORT}` }), base).status,
+		401,
+	);
+	assert.equal(
+		admit(
+			req({ host: `127.0.0.1:${PORT}`, origin: `http://127.0.0.1:${PORT}` }, '/api/world?token=tok'),
+			base,
+		),
+		null,
+	);
+});
+
+// ---------------------------------------------------------------- path guard
+
+test('path containment resolves before comparing', () => {
+	const root = path.resolve('/work/demo');
+	assert.ok(isInside(path.join(root, 'a', 'b.txt'), root));
+	assert.ok(isInside(root, root));
+	assert.equal(isInside(path.join(root, '..', 'secret'), root), false);
+	assert.equal(isInside('/work/demo-evil/x', root), false, 'prefix match is not containment');
+});
+
+// ---------------------------------------------------------------------- store
+
+test('the store round-trips societies and managers', () => {
+	const db = openDb(path.join(scratch(), 'v.db'));
+	db.addSociety({ id: 's1', name: 'demo', repoPath: 'C:/work/demo', defaultBranch: 'main' });
+	assert.equal(db.societies().length, 1);
+	assert.equal(db.societyByPath('C:/work/demo').name, 'demo');
+
+	db.addManager({
+		id: 'm1',
+		societyId: 's1',
+		mission: 'do a thing',
+		sessionId: 'uuid-1',
+		worktreePath: 'C:/av/s1/m1',
+		branch: 'village/thing-abc123',
+		state: 'preparing',
+	});
+	assert.equal(db.managersOf('s1').length, 1);
+	db.updateManager('m1', { state: 'working', pid: 42 });
+	assert.equal(db.managersOf('s1')[0].state, 'working');
+	assert.equal(db.managersOf('s1')[0].pid, 42);
+
+	// Cascade: dropping a society must not leave orphan managers behind.
+	db.removeSociety('s1');
+	assert.equal(db.managers().length, 0);
+	db.close();
+});
+
+test('a duplicate repo path is rejected', () => {
+	const db = openDb(path.join(scratch(), 'v.db'));
+	db.addSociety({ id: 's1', name: 'a', repoPath: 'C:/work/x', defaultBranch: 'main' });
+	assert.throws(() =>
+		db.addSociety({ id: 's2', name: 'b', repoPath: 'C:/work/x', defaultBranch: 'main' }),
+	);
+	db.close();
+});
+
+// ---------------------------------------------------------------------- world
+
+test('the world is built without a store and never throws', () => {
+	const w = buildWorld({ db: null, sinceMs: 1 });
+	assert.ok(Array.isArray(w.societies));
+	assert.ok(w.counts);
+});
+
+test('the fingerprint ignores time so an idle fleet emits no patch', () => {
+	const w1 = { now: 1, societies: [{ managers: [{ ageMs: 10, state: 'idle' }] }] };
+	const w2 = { now: 2, societies: [{ managers: [{ ageMs: 99, state: 'idle' }] }] };
+	assert.equal(worldFingerprint(w1), worldFingerprint(w2));
+});
+
+test('the fingerprint changes when a state does', () => {
+	const w1 = { now: 1, societies: [{ managers: [{ ageMs: 10, state: 'idle' }] }] };
+	const w2 = { now: 1, societies: [{ managers: [{ ageMs: 10, state: 'working' }] }] };
+	assert.notEqual(worldFingerprint(w1), worldFingerprint(w2));
+});
+
+test('colours are stable per key', () => {
+	assert.equal(colorFor('abc'), colorFor('abc'));
+	assert.ok(typeof colorFor('abc') === 'string');
+});
+
+test('project names fall back to the slug tail without a cwd', () => {
+	assert.equal(prettyProjectName('C--Users-dev-Projets-demo', null), 'demo');
+	assert.equal(prettyProjectName('anything', 'C:\\work\\myrepo'), 'myrepo');
+});
+
+// ----------------------------------------------------------------- http layer
+
+async function withServer(fn) {
+	const token = 'test-token-0123456789abcdef';
+	const srv = createServer({
+		port: PORT,
+		token,
+		getWorld: () => ({ now: 1, societies: [], counts: { total: 0 } }),
+		onMessage: (m) => ({ echo: m?.type ?? null }),
+	});
+	await srv.listen();
+	try {
+		await fn({ srv, token, base: `http://127.0.0.1:${PORT}` });
+	} finally {
+		await srv.close();
+	}
+}
+
+const good = (token) => ({
+	host: `127.0.0.1:${PORT}`,
+	origin: `http://127.0.0.1:${PORT}`,
+	'x-av-token': token,
+});
+
+/**
+ * Raw request — fetch() forbids setting Host, so a rebinding attack cannot be
+ * simulated through it. A socket can, and that is exactly what the attacker's
+ * browser does anyway.
+ */
+function rawRequest({ host, extra = [] }) {
+	return new Promise((resolve, reject) => {
+		const sock = net.connect(PORT, '127.0.0.1', () => {
+			sock.write(
+				[`GET /api/world HTTP/1.1`, `Host: ${host}`, ...extra, 'Connection: close', '', ''].join(
+					'\r\n',
+				),
+			);
+		});
+		let data = '';
+		sock.setTimeout(4000, () => {
+			sock.destroy();
+			reject(new Error('timeout'));
+		});
+		sock.on('data', (d) => (data += d));
+		sock.on('end', () => resolve(Number(/^HTTP\/1\.1 (\d+)/.exec(data)?.[1] ?? 0)));
+		sock.on('error', reject);
+	});
+}
+
+test('the API refuses a forged Host — the DNS rebinding defence', async () => {
+	await withServer(async ({ token }) => {
+		// The socket is genuinely loopback; only the Host header is hostile.
+		assert.equal(
+			await rawRequest({
+				host: 'evil.example.com',
+				extra: [`Origin: http://127.0.0.1:${PORT}`, `X-Av-Token: ${token}`],
+			}),
+			403,
+		);
+		// Same request with an honest Host goes through, proving the refusal
+		// above came from the Host check and nothing else.
+		assert.equal(
+			await rawRequest({
+				host: `127.0.0.1:${PORT}`,
+				extra: [`Origin: http://127.0.0.1:${PORT}`, `X-Av-Token: ${token}`],
+			}),
+			200,
+		);
+	});
+});
+
+test('the API refuses a foreign Origin', async () => {
+	await withServer(async ({ base, token }) => {
+		const r = await fetch(`${base}/api/world`, {
+			headers: { ...good(token), origin: 'https://evil.example.com' },
+		});
+		assert.equal(r.status, 403);
+	});
+});
+
+test('the API refuses a missing or wrong token', async () => {
+	await withServer(async ({ base, token }) => {
+		const noTok = await fetch(`${base}/api/world`, {
+			headers: { host: `127.0.0.1:${PORT}`, origin: `http://127.0.0.1:${PORT}` },
+		});
+		assert.equal(noTok.status, 401);
+		const bad = await fetch(`${base}/api/world`, { headers: { ...good(token), 'x-av-token': 'x' } });
+		assert.equal(bad.status, 401);
+	});
+});
+
+test('a properly authorised call succeeds', async () => {
+	await withServer(async ({ base, token }) => {
+		const r = await fetch(`${base}/api/world`, { headers: good(token) });
+		assert.equal(r.status, 200);
+		const body = await r.json();
+		assert.ok(Array.isArray(body.societies));
+	});
+});
+
+test('POST /api/send reaches the handler', async () => {
+	await withServer(async ({ base, token }) => {
+		const r = await fetch(`${base}/api/send`, {
+			method: 'POST',
+			headers: { ...good(token), 'content-type': 'application/json' },
+			body: JSON.stringify({ type: 'ping' }),
+		});
+		assert.deepEqual(await r.json(), { echo: 'ping' });
+	});
+});
+
+test('static assets are served, and traversal is refused', async () => {
+	await withServer(async ({ base }) => {
+		const ok = await fetch(base, { headers: { host: `127.0.0.1:${PORT}` } });
+		assert.equal(ok.status, 200);
+		assert.ok((await ok.text()).includes('Agent'));
+
+		const evil = await fetch(`${base}/../../package.json`, {
+			headers: { host: `127.0.0.1:${PORT}` },
+		});
+		assert.ok(evil.status === 403 || evil.status === 404, `got ${evil.status}`);
+	});
+});
+
+test('the SSE stream opens with a world event and broadcasts', async () => {
+	await withServer(async ({ srv, base, token }) => {
+		const ac = new AbortController();
+		const res = await fetch(`${base}/api/stream`, { headers: good(token), signal: ac.signal });
+		assert.equal(res.status, 200);
+		const reader = res.body.getReader();
+		const first = new TextDecoder().decode((await reader.read()).value);
+		assert.ok(first.includes('event: world'), first.slice(0, 80));
+
+		srv.broadcast('alert', { hello: true });
+		let seen = '';
+		for (let i = 0; i < 3 && !seen.includes('event: alert'); i++) {
+			seen += new TextDecoder().decode((await reader.read()).value);
+		}
+		assert.ok(seen.includes('event: alert'), seen.slice(0, 120));
+		ac.abort();
+	});
+});

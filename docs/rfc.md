@@ -343,9 +343,9 @@ CREATE TABLE managers (
 
 Les sous-agents **ne sont pas persistés** : ils sont entièrement dérivés des fichiers sur disque, qui sont la source de vérité. Persister une copie créerait une seconde vérité à réconcilier.
 
-### 3.9 Protocole temps réel — `src/daemon/protocol.mjs`
+### 3.9 Protocole temps réel — `src/daemon/http.mjs`
 
-WebSocket unique, multiplexé.
+**Amendé à l'implémentation : SSE + POST plutôt que WebSocket.** Le canal serveur → client est un flux `text/event-stream`, le canal client → serveur un `POST /api/send`. Trois raisons, par ordre de poids : aucun code de trame à écrire et à rater, reconnexion automatique prise en charge par le navigateur, et pas de dépendance supplémentaire. Le coût est un aller-retour HTTP par message client, négligeable sur la boucle locale — y compris pour la frappe clavier du terminal en M7.
 
 Serveur → client :
 

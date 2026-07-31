@@ -316,6 +316,50 @@ export function findSessionFiles(sessionId, projectsDir = PROJECTS_DIR) {
 	return null;
 }
 
+/**
+ * Enumerate every session on the machine, newest first.
+ *
+ * `sinceMs` bounds the scan: a machine accumulates months of sessions and the
+ * village only cares about recent ones. Ordering is by file mtime, which is
+ * also what decides liveness.
+ */
+export function listSessions({ projectsDir = PROJECTS_DIR, sinceMs = 7 * 24 * 3600_000, now = Date.now() } = {}) {
+	const out = [];
+	let dirs;
+	try {
+		dirs = fs.readdirSync(projectsDir);
+	} catch {
+		return out;
+	}
+	for (const d of dirs) {
+		const projectDir = path.join(projectsDir, d);
+		let names;
+		try {
+			if (!fs.statSync(projectDir).isDirectory()) continue;
+			names = fs.readdirSync(projectDir);
+		} catch {
+			continue;
+		}
+		for (const f of names) {
+			if (!f.endsWith('.jsonl')) continue;
+			const file = path.join(projectDir, f);
+			const st = statSafe(file);
+			if (!st || now - st.mtimeMs > sinceMs) continue;
+			const sessionId = f.replace(/\.jsonl$/, '');
+			const subagentsDir = path.join(projectDir, sessionId, 'subagents');
+			out.push({
+				sessionId,
+				file,
+				projectSlug: d,
+				projectDir,
+				subagentsDir: fs.existsSync(subagentsDir) ? subagentsDir : null,
+				mtimeMs: st.mtimeMs,
+			});
+		}
+	}
+	return out.sort((a, b) => b.mtimeMs - a.mtimeMs);
+}
+
 /** Identity of a subagent. The .meta.json is authoritative; the .jsonl is state. */
 export function readSubagentMeta(metaFile) {
 	try {

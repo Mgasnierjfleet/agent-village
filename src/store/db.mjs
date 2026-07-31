@@ -1,0 +1,151 @@
+/**
+ * Persistence — node:sqlite, built into Node ≥ 22.5, so no dependency.
+ *
+ * Only societies and managers are persisted. Subagents are NOT: they are
+ * derived entirely from files on disk, which are the source of truth.
+ * Persisting a copy would create a second truth to reconcile (RFC §3.8).
+ */
+import fs from 'node:fs';
+import path from 'node:path';
+import os from 'node:os';
+
+// node:sqlite emits an ExperimentalWarning on every process start. Silence
+// that one line only — a blanket --no-warnings would also hide the warnings
+// worth reading. The filter must be installed before the module loads, hence
+// the dynamic import below.
+const emitWarning = process.emitWarning;
+process.emitWarning = (warning, ...rest) => {
+	const type = typeof rest[0] === 'string' ? rest[0] : rest[0]?.type;
+	if (type === 'ExperimentalWarning' && /SQLite/i.test(String(warning))) return;
+	return emitWarning.call(process, warning, ...rest);
+};
+const { DatabaseSync } = await import('node:sqlite');
+
+export const HOME = path.join(os.homedir(), '.agent-village');
+
+const SCHEMA = `
+CREATE TABLE IF NOT EXISTS societies (
+  id            TEXT PRIMARY KEY,
+  name          TEXT NOT NULL,
+  repo_path     TEXT NOT NULL UNIQUE,
+  origin        TEXT,
+  default_branch TEXT NOT NULL,
+  created_at    INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS managers (
+  id            TEXT PRIMARY KEY,
+  society_id    TEXT NOT NULL REFERENCES societies(id) ON DELETE CASCADE,
+  mission       TEXT NOT NULL,
+  session_id    TEXT NOT NULL UNIQUE,
+  worktree_path TEXT NOT NULL,
+  branch        TEXT NOT NULL,
+  pid           INTEGER,
+  state         TEXT NOT NULL,
+  created_at    INTEGER NOT NULL,
+  ended_at      INTEGER
+);
+CREATE INDEX IF NOT EXISTS managers_by_society ON managers(society_id);
+`;
+
+export function openDb(file = path.join(HOME, 'village.db')) {
+	fs.mkdirSync(path.dirname(file), { recursive: true });
+	const db = new DatabaseSync(file);
+	db.exec('PRAGMA journal_mode = WAL');
+	db.exec('PRAGMA foreign_keys = ON');
+	db.exec(SCHEMA);
+	return {
+		raw: db,
+
+		addSociety(s) {
+			db.prepare(
+				`INSERT INTO societies (id, name, repo_path, origin, default_branch, created_at)
+				 VALUES (?, ?, ?, ?, ?, ?)`,
+			).run(s.id, s.name, s.repoPath, s.origin ?? null, s.defaultBranch, Date.now());
+			return s.id;
+		},
+		removeSociety(id) {
+			db.prepare('DELETE FROM societies WHERE id = ?').run(id);
+		},
+		societies() {
+			return db
+				.prepare('SELECT * FROM societies ORDER BY created_at')
+				.all()
+				.map(rowToSociety);
+		},
+		societyByPath(repoPath) {
+			const r = db.prepare('SELECT * FROM societies WHERE repo_path = ?').get(repoPath);
+			return r ? rowToSociety(r) : null;
+		},
+
+		addManager(m) {
+			db.prepare(
+				`INSERT INTO managers
+				 (id, society_id, mission, session_id, worktree_path, branch, pid, state, created_at)
+				 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			).run(
+				m.id,
+				m.societyId,
+				m.mission,
+				m.sessionId,
+				m.worktreePath,
+				m.branch,
+				m.pid ?? null,
+				m.state ?? 'preparing',
+				Date.now(),
+			);
+			return m.id;
+		},
+		updateManager(id, patch) {
+			const cols = [];
+			const vals = [];
+			const map = { pid: 'pid', state: 'state', endedAt: 'ended_at' };
+			for (const [k, col] of Object.entries(map)) {
+				if (k in patch) {
+					cols.push(`${col} = ?`);
+					vals.push(patch[k]);
+				}
+			}
+			if (!cols.length) return;
+			vals.push(id);
+			db.prepare(`UPDATE managers SET ${cols.join(', ')} WHERE id = ?`).run(...vals);
+		},
+		removeManager(id) {
+			db.prepare('DELETE FROM managers WHERE id = ?').run(id);
+		},
+		managers() {
+			return db.prepare('SELECT * FROM managers ORDER BY created_at').all().map(rowToManager);
+		},
+		managersOf(societyId) {
+			return db
+				.prepare('SELECT * FROM managers WHERE society_id = ? ORDER BY created_at')
+				.all(societyId)
+				.map(rowToManager);
+		},
+
+		close() {
+			db.close();
+		},
+	};
+}
+
+const rowToSociety = (r) => ({
+	id: r.id,
+	name: r.name,
+	repoPath: r.repo_path,
+	origin: r.origin,
+	defaultBranch: r.default_branch,
+	createdAt: r.created_at,
+});
+
+const rowToManager = (r) => ({
+	id: r.id,
+	societyId: r.society_id,
+	mission: r.mission,
+	sessionId: r.session_id,
+	worktreePath: r.worktree_path,
+	branch: r.branch,
+	pid: r.pid,
+	state: r.state,
+	createdAt: r.created_at,
+	endedAt: r.ended_at,
+});

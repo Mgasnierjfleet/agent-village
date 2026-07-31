@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="fr">
+	<head>
+		<meta charset="utf-8" />
+		<meta name="viewport" content="width=device-width, initial-scale=1" />
+		<title>Agent Village</title>
+		<link rel="stylesheet" href="/style.css" />
+	</head>
+	<body>
+		<header id="bar">
+			<h1>Agent&nbsp;Village</h1>
+			<div id="counts"></div>
+			<button id="notify" type="button" hidden>Activer les notifications</button>
+			<span id="link" title="état du flux">hors ligne</span>
+		</header>
+		<main id="village"></main>
+		<template id="tpl-empty">
+			<p class="empty">Aucune session récente. Lance Claude Code quelque part.</p>
+		</template>
+		<script type="module" src="/app.js"></script>
+	</body>
+</html>
