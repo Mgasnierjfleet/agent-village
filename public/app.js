@@ -6,6 +6,7 @@
  * would stutter once a second instead of moving (RFC §3.10).
  */
 import { createCharacter, updateCharacter } from './character.js';
+import { createTerminalPanel } from './terminal.js';
 
 /**
  * Token handling.
@@ -202,6 +203,7 @@ function ensureChar(key, host, big) {
 }
 
 function render(world) {
+	lastWorld = world;
 	renderCounts(world.counts ?? {});
 
 	const liveSoc = new Set();
@@ -231,7 +233,10 @@ function render(world) {
 
 			const mKey = `m:${m.id}`;
 			liveChar.add(mKey);
-			updateCharacter(ensureChar(mKey, tEl._mgr, true), {
+			const mgrEl = ensureChar(mKey, tEl._mgr, true);
+			mgrEl.dataset.manager = m.id;
+			mgrEl.classList.toggle('clickable', Boolean(m.driveable));
+			updateCharacter(mgrEl, {
 				...m,
 				name: m.title ?? m.mission ?? m.sessionId.slice(0, 8),
 			});
@@ -303,12 +308,37 @@ addForm.addEventListener('submit', async (e) => {
 	}
 });
 
+const terminal = createTerminalPanel({ send });
+
+/** Latest world, so a click can find the manager it refers to. */
+let lastWorld = { societies: [] };
+const findManager = (id) => {
+	for (const s of lastWorld.societies) for (const m of s.managers) if (m.id === id) return m;
+	return null;
+};
+
 village.addEventListener('click', async (e) => {
-	const btn = e.target.closest('.soc-remove');
-	if (!btn) return;
-	const id = btn.dataset.id;
-	if (!confirm('Retirer cette société du village ?\n\nLe dépôt reste sur le disque.')) return;
-	await send({ type: 'society:remove', id });
+	const rm = e.target.closest('.soc-remove');
+	if (rm) {
+		if (!confirm('Retirer cette société du village ?\n\nLe dépôt reste sur le disque.')) return;
+		await send({ type: 'society:remove', id: rm.dataset.id });
+		return;
+	}
+
+	// Clicking a manager opens its real terminal. Only managers the daemon
+	// started have one: it owns no session it did not spawn.
+	const chr = e.target.closest('.chr[data-manager]');
+	if (!chr) return;
+	const m = findManager(chr.dataset.manager);
+	if (!m) return;
+	if (!m.driveable) {
+		addMsg.className = 'err';
+		addMsg.textContent = 'session externe : lisible, mais non pilotable depuis l’app';
+		addForm.hidden = false;
+		setTimeout(() => (addMsg.textContent = ''), 3000);
+		return;
+	}
+	terminal.open(m);
 });
 
 // ------------------------------------------------------------------------ stream
@@ -359,6 +389,14 @@ function connect() {
 			render(JSON.parse(e.data));
 		} catch {
 			/* a malformed frame must not stop the loop */
+		}
+	});
+	es.addEventListener('pty', (e) => {
+		try {
+			const { managerId, chunk } = JSON.parse(e.data);
+			terminal.write(managerId, chunk);
+		} catch {
+			/* a malformed frame must not stop the stream */
 		}
 	});
 	es.addEventListener('alert', (e) => {

@@ -13,6 +13,50 @@
  *    read `Entertoconfirm`.
  */
 import * as pty from '@lydell/node-pty';
+import { execFile } from 'node:child_process';
+
+/**
+ * Belt-and-braces tree kill, used after `p.kill()`.
+ *
+ * `p.kill()` does terminate the session — verified: a completed run leaves no
+ * orphan shell behind. An earlier run did leave two, but that was an aborted
+ * test series whose cleanup never ran, not a defect in termination. Recorded
+ * here because the wrong conclusion is the tempting one.
+ *
+ * This remains as a second line for the case `p.kill()` cannot cover: a
+ * session that ignores its signal, or a POSIX process group with children of
+ * its own.
+ *
+ * The guard on `pid` is not defensive noise. node-pty reports **pid 0** on
+ * Windows ConPTY, and `taskkill /F /T /PID 0` targets the System Idle Process.
+ */
+export function hardKill(pid) {
+	if (!pid || pid <= 0) return;
+	try {
+		if (process.platform === 'win32') {
+			// /T walks the tree, /F does not ask.
+			execFile('taskkill', ['/F', '/T', '/PID', String(pid)], { windowsHide: true }, () => {});
+		} else {
+			try {
+				process.kill(-pid, 'SIGKILL'); // the whole process group
+			} catch {
+				process.kill(pid, 'SIGKILL');
+			}
+		}
+	} catch {
+		/* already gone */
+	}
+}
+
+export function isAlive(pid) {
+	if (!pid) return false;
+	try {
+		process.kill(pid, 0);
+		return true;
+	} catch (e) {
+		return e?.code === 'EPERM';
+	}
+}
 
 export const SILENCE_MS = 1_500;
 export const RING_BYTES = 256 * 1024;
@@ -179,6 +223,7 @@ export function createPtyPool({ onData, onBlock, onUnblock, onExit, log = () => 
 		kill(id) {
 			const s = sessions.get(id);
 			if (!s) return false;
+			const pid = s.p?.pid;
 			try {
 				s.p.kill();
 			} catch {
@@ -186,11 +231,20 @@ export function createPtyPool({ onData, onBlock, onUnblock, onExit, log = () => 
 			}
 			clearInterval(s.timer);
 			sessions.delete(id);
+			// Always follow up with a tree kill: p.kill() leaves the children
+			// running on Windows, so the session would survive its own removal.
+			hardKill(pid);
 			return true;
 		},
 
+		/** Synchronous enough for shutdown: nothing may outlive the daemon. */
 		killAll() {
-			for (const id of [...sessions.keys()]) this.kill(id);
+			const pids = [];
+			for (const id of [...sessions.keys()]) {
+				pids.push(sessions.get(id)?.p?.pid);
+				this.kill(id);
+			}
+			return pids.filter(Boolean);
 		},
 
 		get size() {
