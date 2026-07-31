@@ -84,7 +84,17 @@ Le test était mauvais, pas l'hypothèse. Motifs consignés au RFC §3.5, avec u
 
 **Correctif d'environnement validé de bout en bout** : `dropped 6 CLAUDE_CODE_* vars` puis `transcript written? YES`. La session écrit bien son `.jsonl` une fois l'environnement assaini.
 
-**Reste à faire dans M0** : les trois fixtures de transcripts anonymisées.
+### Fixtures — 2026-07-31
+
+`tools/make-fixtures.mjs` produit trois transcripts anonymisés (2,7 Mo au total) : une session à 14 sous-agents avec leurs `.meta.json`, une session sans sous-agent, une session coupée en plein appel d'outil.
+
+**Leçon d'anonymisation, payée cash.** La première version remplaçait une liste de clés jugées sensibles — approche par liste noire. Elle a laissé passer **du code source** : `toolUseResult` transporte des contenus de fichiers, des sorties de `grep` et des diffs sous des clés que personne ne pense à lister. Une liste noire est toujours incomplète.
+
+La version retenue fonctionne par **liste blanche stricte** : seuls survivent les champs structurels dont le parseur a besoin — types d'entrées, identifiants `tool_use`/`tool_result` et leur appariement, noms d'outils, horodatages, `agentId`, forme des `.meta.json`. Toute charge utile est régénérée synthétiquement, y compris les paramètres d'outils, choisis plausibles pour que les tests de libellés restent valables.
+
+L'audit vérifie l'absence d'identifiants **et** de traces de code (`packages/`, `import `, `=>`, `function `). Une version fuyante avait déjà été commitée : historique réécrit et objets purgés, dépôt sans remote au moment des faits.
+
+**M0 est clos.** Cinq hypothèses de conception invalidées ou corrigées avant la première ligne de code produit.
 
 ---
 
