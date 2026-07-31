@@ -8,6 +8,8 @@ import { openDb, HOME } from '../store/db.mjs';
 import { createServer } from './http.mjs';
 import { loadOrCreateToken } from './security.mjs';
 import { buildWorld, worldFingerprint } from '../model/world.mjs';
+import { addSociety, removeSociety } from '../model/societies.mjs';
+import { resolveShortRoot, checkPathBudget } from '../git/roots.mjs';
 
 export const DEFAULT_PORT = 7787;
 const PID_FILE = path.join(HOME, 'daemon.pid');
@@ -41,6 +43,14 @@ export async function start({ port = DEFAULT_PORT, sinceMs } = {}) {
 	}
 
 	fs.mkdirSync(HOME, { recursive: true });
+
+	// Refuse to start rather than fail later at deletion time. The MAX_PATH
+	// failure is silent and late: everything works until a workspace has to be
+	// removed, and then it simply cannot be.
+	const root = resolveShortRoot();
+	const budget = checkPathBudget(root);
+	if (!budget.ok) throw new Error(budget.message);
+
 	const token = loadOrCreateToken(HOME);
 	const db = openDb();
 
@@ -56,7 +66,7 @@ export async function start({ port = DEFAULT_PORT, sinceMs } = {}) {
 		port,
 		token,
 		getWorld: () => world,
-		onMessage: (msg) => handleMessage(msg, { db }),
+		onMessage: (msg) => handleMessage(msg, { db, root }),
 	});
 
 	await http.listen();
@@ -98,7 +108,7 @@ export async function start({ port = DEFAULT_PORT, sinceMs } = {}) {
 		});
 	}
 
-	return { url, port, token, db, http, shutdown, getWorld: () => world, ptyBlocks };
+	return { url, port, token, db, http, root, shutdown, getWorld: () => world, ptyBlocks };
 }
 
 /**
@@ -126,14 +136,24 @@ function fireAlerts(world, alerted, http) {
 	for (const h of [...alerted.keys()]) if (!live.has(h)) alerted.delete(h);
 }
 
-function handleMessage(msg, { db }) {
-	switch (msg?.type) {
-		case 'ping':
-			return { ok: true, pong: Date.now() };
-		case 'society:list':
-			return { societies: db.societies() };
-		default:
-			return { ok: false, error: `unknown message: ${msg?.type ?? '(none)'}` };
+async function handleMessage(msg, { db, root }) {
+	try {
+		switch (msg?.type) {
+			case 'ping':
+				return { ok: true, pong: Date.now() };
+			case 'society:list':
+				return { ok: true, societies: db.societies() };
+			case 'society:add':
+				return await addSociety(db, msg.target, { root });
+			case 'society:remove':
+				return removeSociety(db, msg.id);
+			default:
+				return { ok: false, error: `message inconnu : ${msg?.type ?? '(aucun)'}` };
+		}
+	} catch (e) {
+		// A handler that throws must surface as a readable error, not as a 500
+		// with a stack trace in the browser console.
+		return { ok: false, error: String(e?.message ?? e) };
 	}
 }
 

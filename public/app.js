@@ -101,14 +101,18 @@ function ensureSociety(s) {
 				<h2></h2>
 				<span class="ro" hidden>lecture seule</span>
 				<span class="meta"></span>
+				<button class="soc-remove" type="button" title="retirer du village" hidden>×</button>
 			</header>
 			<div class="teams"></div>`;
 		el._h2 = el.querySelector('h2');
 		el._ro = el.querySelector('.ro');
 		el._meta = el.querySelector('.meta');
+		el._rm = el.querySelector('.soc-remove');
 		el._teams = el.querySelector('.teams');
 		societies.set(s.id, el);
 	}
+	el._rm.hidden = !s.managed;
+	el._rm.dataset.id = s.id;
 	if (el._h2.textContent !== s.name) el._h2.textContent = s.name;
 	el._ro.hidden = s.managed;
 	const meta = [s.defaultBranch, `${s.managers.length} manager${s.managers.length > 1 ? 's' : ''}`]
@@ -192,6 +196,63 @@ function render(world) {
 	for (const [k, el] of teams) if (!liveTeam.has(k)) (el.remove(), teams.delete(k));
 	for (const [k, el] of societies) if (!liveSoc.has(k)) (el.remove(), societies.delete(k));
 }
+
+// ------------------------------------------------------------------ commands
+
+/** Every action goes through here, so the token is attached in one place. */
+async function send(message) {
+	const res = await fetch(`/api/send?token=${encodeURIComponent(TOKEN)}`, {
+		method: 'POST',
+		headers: { 'content-type': 'application/json' },
+		body: JSON.stringify(message),
+	});
+	if (!res.ok) return { ok: false, error: `HTTP ${res.status}` };
+	return res.json();
+}
+
+const addToggle = document.getElementById('add-toggle');
+const addForm = document.getElementById('add-form');
+const addInput = document.getElementById('add-input');
+const addMsg = document.getElementById('add-msg');
+
+addToggle.addEventListener('click', () => {
+	addForm.hidden = !addForm.hidden;
+	if (!addForm.hidden) addInput.focus();
+});
+
+addForm.addEventListener('submit', async (e) => {
+	e.preventDefault();
+	const target = addInput.value.trim();
+	if (!target) return;
+	const submit = addForm.querySelector('button');
+	submit.disabled = true;
+	// A clone can take minutes; say so rather than looking frozen.
+	addMsg.className = 'busy';
+	addMsg.textContent = target.includes('://') ? 'clonage en cours…' : 'lecture du dépôt…';
+
+	const r = await send({ type: 'society:add', target });
+	submit.disabled = false;
+	if (r.ok) {
+		addMsg.className = 'ok';
+		addMsg.textContent = r.cloned ? `cloné : ${r.name}` : `ajouté : ${r.name}`;
+		addInput.value = '';
+		setTimeout(() => {
+			addForm.hidden = true;
+			addMsg.textContent = '';
+		}, 1600);
+	} else {
+		addMsg.className = 'err';
+		addMsg.textContent = r.error ?? 'échec';
+	}
+});
+
+village.addEventListener('click', async (e) => {
+	const btn = e.target.closest('.soc-remove');
+	if (!btn) return;
+	const id = btn.dataset.id;
+	if (!confirm('Retirer cette société du village ?\n\nLe dépôt reste sur le disque.')) return;
+	await send({ type: 'society:remove', id });
+});
 
 // ------------------------------------------------------------------------ stream
 
