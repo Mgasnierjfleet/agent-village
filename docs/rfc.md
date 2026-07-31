@@ -215,9 +215,43 @@ git -C <repoPath> worktree add <villageHome>/<society>/<branch> -b <branch> <def
 
 Nommage de branche : `village/<slug-de-mission>-<6 hex>`. Le slug rend la branche lisible dans `git branch`, le suffixe garantit l'unicité.
 
-**Le point dur : `node_modules`.** Un worktree git ne copie pas les dépendances installées. Sur un monorepo pnpm, embaucher un manager impliquerait un `pnpm install` complet — potentiellement plusieurs minutes, ce qui détruit le critère « nouveau chantier en moins de 15 secondes » du PRD.
+**Le point dur : `node_modules`.** Un worktree git ne copie pas les dépendances installées. Sur un monorepo pnpm, embaucher un manager impliquerait un `pnpm install` complet.
 
-Atténuation : le store pnpm est global et partagé entre worktrees, donc l'installation est un lien matériel, pas un téléchargement. `pnpm install --prefer-offline --frozen-lockfile` devrait être de l'ordre de quelques secondes. **Ce chiffre est une hypothèse à mesurer sur un monorepo pnpm réaliste avant d'écrire le code d'embauche** — c'est la première mesure du lot L0. Si le coût est prohibitif, repli : proposer le partage du workspace (mode « même dossier ») en option par manager.
+**Mesuré au lot L0** sur un monorepo pnpm réaliste (Windows 11, NTFS, store pnpm chaud) :
+
+| Opération | Coût |
+|---|---|
+| `git worktree add --detach` | **596 ms** |
+| `pnpm install --prefer-offline --frozen-lockfile` | **37,3 s** |
+| Disque additionnel par worktree | **quasi nul** — liens durs vers le store confirmés (`nlink` 3–4) |
+| Traversée complète de `node_modules` | **> 5 min** |
+
+Trois conclusions, dont deux invalident le design initial.
+
+**1. L'installation synchrone est morte.** 37 s contre un critère PRD de 15 s. Et ces 37 s ne sont pas du téléchargement : le store est chaud et l'installation est `--prefer-offline`. C'est le coût de création de centaines de milliers d'entrées de répertoire sur NTFS. Aucune amélioration de réseau ou de cache n'y changera quoi que ce soit, et le chiffre croît avec le nombre de dépendances.
+
+**2. Le pool de workspaces pré-chauffés est la réponse, et il est viable.** La confirmation des liens durs est ce qui le rend possible : un worktree installé de plus ne coûte presque pas de disque. Le daemon maintient donc **un workspace prêt d'avance par société** — créé et installé en fond, à vide. L'embauche le réclame instantanément puis déclenche la préparation du suivant. Le coût de 37 s existe toujours, mais il est payé pendant que l'utilisateur ne regarde pas.
+
+- Réclamation d'un workspace chaud : renommage de branche sur un arbre déjà installé, de l'ordre de la seconde.
+- Si le pool est vide (deux embauches coup sur coup), le manager naît en état `preparing` : le personnage apparaît immédiatement, en train de s'installer à son bureau, et commence sa mission à la fin de l'installation. Jamais d'attente devant un écran figé.
+- Taille du pool configurable par société, défaut 1.
+
+**3. La suppression ne peut pas être synchrone.** Si la simple traversée de `node_modules` dépasse cinq minutes, `git worktree remove` en prendra autant. Elle est donc mise en file et exécutée en fond ; le personnage quitte le village immédiatement, le disque se libère ensuite. Une suppression en cours est un état affiché, pas un blocage.
+
+**4. `MAX_PATH` est une contrainte de premier ordre, pas un détail.** La mesure L0 s'est terminée par un échec net : `git worktree remove` a renvoyé `failed to delete … Filename too long`. Les chemins profonds de `node_modules` ajoutés à un chemin de base long dépassent la limite de 260 caractères de l'API Win32 — **git ne peut alors plus supprimer l'arbre qu'il vient lui-même de créer**, et l'utilisateur se retrouve avec un workspace fantôme non nettoyable.
+
+Trois règles en découlent, toutes obligatoires :
+
+- **Racine des workspaces courte et fixe** : `C:\av\<societyId>\<managerId>`, identifiants sur 8 caractères. Pas de nom de mission dans le chemin — il va dans le nom de branche, qui n'a pas cette limite. C'est la raison pour laquelle la racine n'est **pas** sous `~/.agent-village/` comme le reste de l'état : `C:\Users\<nom>\.agent-village\societies\…` consomme déjà 40 à 60 caractères avant même le premier fichier du dépôt.
+- **Vérification au démarrage** : longueur de la racine, et lecture de la clé `LongPathsEnabled`. Si les chemins longs ne sont pas activés et que la racine est trop longue, le daemon refuse de démarrer avec un message actionnable, plutôt que d'échouer plus tard à la suppression.
+- **Suppression robuste, en trois temps.** `git worktree remove` ne suffit pas, et `robocopy /MIR` depuis un dossier vide — la parade Windows habituelle — a également échoué sur la sonde L0 (`rc=16`). La séquence qui fonctionne :
+  1. `git worktree prune` d'abord, pour déréférencer l'arbre côté dépôt. C'est la seule étape qui touche au dépôt de l'utilisateur, elle est instantanée et ne dépend pas de la suppression physique. **Le dépôt est donc propre même si l'effacement disque échoue.**
+  2. Renommer l'arbre vers une racine très courte (`C:\av-gc\<id>`). L'opération est instantanée — elle ne traverse rien — et raccourcit d'un coup tous les chemins internes, ce qui redonne la marge nécessaire sous `MAX_PATH`.
+  3. Effacer depuis cette racine courte, en fond.
+
+  L'ordre est ce qui compte : déréférencer avant d'effacer garantit qu'un échec disque laisse au pire des octets à récupérer, jamais un dépôt incohérent.
+
+Repli conservé si le pool s'avère insuffisant sur un dépôt encore plus lourd : proposer le partage du workspace (mode « même dossier ») en option par manager, au prix de l'isolation.
 
 **Suppression.** Jamais automatique. Refusée si l'arbre est sale ou la branche non fusionnée, sauf confirmation explicite portant le décompte des fichiers perdus.
 

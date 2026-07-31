@@ -39,6 +39,28 @@ Dépôt cobaye : n'importe quel monorepo pnpm, y compris jetable. Rien n'est mod
 
 **Acceptation :** deux chiffres consignés (temps d'embauche, espace disque), un jeu de motifs d'invite issu d'une capture réelle, trois fixtures anonymisées au dépôt. Si le temps d'embauche invalide le critère « 15 secondes » du PRD, le RFC est amendé **avant** M1.
 
+### Résultats mesurés — 2026-07-31
+
+Monorepo pnpm réaliste, Windows 11, NTFS, store pnpm chaud.
+
+| Mesure | Résultat | Verdict |
+|---|---|---|
+| `git worktree add --detach` | 596 ms | négligeable |
+| `pnpm install --prefer-offline --frozen-lockfile` | **37,3 s** | ✗ invalide le critère « 15 s » |
+| Disque additionnel par worktree | quasi nul — liens durs vers le store confirmés (`nlink` 3–4) | ✓ un pool est viable |
+| Traversée de `node_modules` | > 5 min | ✗ suppression synchrone impossible |
+| `git worktree remove` | **échec** — `Filename too long` | ✗ `MAX_PATH` |
+
+**Trois amendements au RFC §3.7, effectués.** Les 37 s ne sont pas du téléchargement : store chaud, mode offline. C'est du coût d'écriture d'entrées NTFS, insensible au réseau et croissant avec le nombre de dépendances.
+
+1. **Pool de workspaces pré-chauffés** — un workspace prêt d'avance par société, la confirmation des liens durs le rend abordable en disque. Répercuté sur M6.
+2. **Suppression asynchrone** — mise en file, jamais bloquante. Répercuté sur M5.
+3. **`MAX_PATH` promu contrainte de premier ordre** — racine de workspaces courte et fixe, vérification au démarrage, séquence de suppression en trois temps. Répercuté sur M5.
+
+Le lot a fait exactement ce pour quoi il existait : trois hypothèses de conception invalidées avant la première ligne de code produit, dont une (`MAX_PATH`) qui n'était identifiée nulle part au RFC et qui aurait produit des workspaces fantômes non supprimables chez l'utilisateur.
+
+**Reste à faire dans M0** : capture de l'invite de permission et fixtures anonymisées.
+
 ---
 
 ## M1 — Lecteur de transcripts
@@ -123,14 +145,23 @@ Premier rendu. À ce stade le village ne montre que les sessions lancées hors d
 Isolation seule, sans lancement de session. Le jalon qui rend la parallélisation possible.
 
 - [ ] `src/git/worktree.mjs` — `git worktree add <dir> -b <branch> <defaultBranch>`, **arguments en tableau, jamais d'interpolation de chaîne** : une mission est du texte utilisateur qui finit près d'un nom de branche.
-- [ ] Nommage : `village/<slug-de-mission>-<6 hex>`. Tester avec une mission contenant accents, espaces, barres obliques et guillemets.
-- [ ] Installation des dépendances selon la stratégie retenue en M0.
+- [ ] Nommage de branche : `village/<slug-de-mission>-<6 hex>`. Tester avec une mission contenant accents, espaces, barres obliques et guillemets.
+- [ ] **Racine courte et fixe** : `C:\av\<societyId 8>\<managerId 8>`. Le nom de mission ne va **jamais** dans le chemin — il va dans la branche, qui n'a pas de limite. Conséquence de M0.
+- [ ] **Garde `MAX_PATH` au démarrage** : longueur de la racine + lecture de `LongPathsEnabled`. Refus de démarrer avec un message actionnable plutôt qu'un échec de suppression une heure plus tard.
+- [ ] Installation des dépendances selon la stratégie de pool retenue en M0 (voir M6).
 - [ ] Détection d'arbre sale, détection de branche non fusionnée.
 - [ ] Suppression **gardée** : refusée sur arbre sale ou branche non fusionnée, sauf confirmation explicite portant le décompte des fichiers perdus.
+- [ ] **Suppression en trois temps, dans cet ordre** — mesuré nécessaire en M0, où `git worktree remove` **et** `robocopy /MIR` ont tous deux échoué :
+      1. `git worktree prune` d'abord — déréférence côté dépôt, instantané. Le dépôt de l'utilisateur est propre même si l'effacement disque échoue.
+      2. Renommage vers une racine très courte (`C:\av-gc\<id>`) — instantané, ne traverse rien, redonne la marge sous `MAX_PATH`.
+      3. Effacement via l'API à préfixe `\\?\`, **en file d'attente et en fond**. Jamais synchrone : la traversée seule dépasse 5 minutes.
+- [ ] État `deleting` affiché — le personnage quitte le village immédiatement, le disque se libère ensuite.
+- [ ] Gérer l'échec d'effacement (handle ouvert, antivirus) : réessai au prochain démarrage du daemon, jamais de blocage.
 - [ ] Diff de fin de mission : `git diff --stat <base>...HEAD` (trois points — ce que le manager a fait, pas ce que la base a bougé) + `git log --oneline`.
 - [ ] Test : deux worktrees simultanés sur le même dépôt, écriture dans le même fichier depuis les deux, aucun conflit.
+- [ ] Test : suppression d'un workspace dont un fichier est verrouillé — le dépôt doit rester cohérent.
 
-**Acceptation :** trois worktrees coexistent sur un dépôt, chacun sur sa branche ; la suppression d'un arbre sale est refusée ; une mission contenant `../` ou des guillemets produit un nom de branche valide et inoffensif.
+**Acceptation :** trois worktrees coexistent sur un dépôt, chacun sur sa branche ; la suppression d'un arbre sale est refusée ; une mission contenant `../` ou des guillemets produit un nom de branche valide et inoffensif ; **un échec d'effacement disque ne laisse jamais le dépôt de l'utilisateur incohérent**.
 
 ---
 
@@ -140,6 +171,10 @@ Isolation seule, sans lancement de session. Le jalon qui rend la parallélisatio
 
 Le moment où un personnage naît d'une phrase.
 
+- [ ] **Pool de workspaces pré-chauffés** — conséquence directe des 37,3 s mesurées en M0. Un workspace prêt d'avance par société (taille configurable, défaut 1), créé et installé en fond, à vide.
+- [ ] Réclamation d'un workspace chaud à l'embauche : renommage de branche sur un arbre déjà installé, de l'ordre de la seconde. C'est ce qui restaure le critère « 15 s » du PRD.
+- [ ] Réapprovisionnement du pool déclenché immédiatement après une réclamation.
+- [ ] État `preparing` quand le pool est vide (deux embauches coup sur coup) : le personnage apparaît **immédiatement**, en train de s'installer à son bureau, et démarre sa mission à la fin de l'installation. Jamais d'écran figé.
 - [ ] `src/claude/session.mjs` — `crypto.randomUUID()` **avant** le spawn, passé en `--session-id`.
 - [ ] Spawn via PTY : `claude --session-id <uuid> --name <label> <mission>`, `cwd` = le worktree.
 - [ ] **Mode permissions normal.** Jamais `--dangerously-skip-permissions` : bypasser supprimerait la moitié des blocages à afficher (§4).
@@ -151,7 +186,7 @@ Le moment où un personnage naît d'une phrase.
 - [ ] Apparition automatique des sous-agents dès l'écriture de leur `.meta.json`, avant même leur première action.
 - [ ] Test : embaucher deux managers sur la même société simultanément, vérifier qu'aucun ne récupère le transcript de l'autre.
 
-**Acceptation :** écrire une mission fait apparaître un personnage au travail dans le bon worktree, en moins du temps mesuré en M0 ; ses sous-agents apparaissent autour de lui quand il en crée ; deux embauches simultanées ne se mélangent pas.
+**Acceptation :** avec le pool garni, écrire une mission fait apparaître un personnage **au travail en moins de 15 s** dans le bon worktree — le critère du PRD, restauré malgré les 37,3 s d'installation. Pool vide, le personnage apparaît quand même immédiatement en `preparing`. Ses sous-agents apparaissent autour de lui quand il en crée. Deux embauches simultanées ne mélangent ni leurs transcripts ni leurs workspaces.
 
 ---
 
