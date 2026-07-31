@@ -107,6 +107,51 @@ body {
 #add-msg.ok { color: #4ec98a; }
 #add-msg.busy { color: var(--dim); }
 
+.soc-hire {
+	background: none;
+	border: 1px solid var(--line);
+	border-radius: 5px;
+	color: var(--dim);
+	font: inherit;
+	font-size: 11px;
+	padding: 2px 8px;
+	cursor: pointer;
+}
+.soc-hire:hover { color: var(--txt); border-color: var(--c); }
+.soc-hire[hidden] { display: none; }
+
+form.hire {
+	display: flex;
+	gap: 7px;
+	padding: 9px 13px;
+	background: var(--panel-2);
+	border-bottom: 1px solid var(--line);
+}
+form.hire[hidden] { display: none; }
+form.hire input {
+	flex: 1;
+	background: var(--bg);
+	border: 1px solid var(--line);
+	border-radius: 5px;
+	color: var(--txt);
+	font: inherit;
+	font-size: 12.5px;
+	padding: 5px 9px;
+}
+form.hire input:focus { outline: none; border-color: var(--c); }
+form.hire button {
+	background: var(--c);
+	color: #0d1117;
+	border: 0;
+	border-radius: 5px;
+	padding: 5px 12px;
+	font: inherit;
+	font-size: 12px;
+	font-weight: 600;
+	cursor: pointer;
+}
+form.hire button:disabled { opacity: 0.55; cursor: default; }
+
 .soc-remove {
 	background: none;
 	border: 0;

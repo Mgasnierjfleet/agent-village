@@ -10,6 +10,10 @@ import { loadOrCreateToken } from './security.mjs';
 import { buildWorld, worldFingerprint } from '../model/world.mjs';
 import { addSociety, removeSociety } from '../model/societies.mjs';
 import { resolveShortRoot, checkPathBudget } from '../git/roots.mjs';
+import { createReaper, removeWorktree } from '../git/worktree.mjs';
+import { createPtyPool } from '../claude/pty.mjs';
+import { createPool, hire, stopManager, dismissManager } from '../model/hiring.mjs';
+import { environmentReport } from '../claude/session.mjs';
 
 export const DEFAULT_PORT = 7787;
 const PID_FILE = path.join(HOME, 'daemon.pid');
@@ -57,6 +61,31 @@ export async function start({ port = DEFAULT_PORT, sinceMs } = {}) {
 	/** sessionId → blocker label observed on the terminal stream. */
 	const ptyBlocks = new Map();
 
+	const sessionOf = (managerId) => db.managers().find((m) => m.id === managerId)?.sessionId ?? null;
+
+	const ptys = createPtyPool({
+		log: (m) => process.stdout.write(`${m}\n`),
+		onData: (id, chunk) => http.broadcast('pty', { managerId: id, chunk }),
+		onBlock: (id, label) => {
+			const sid = sessionOf(id);
+			// Keyed by session, because that is what the world projection reads.
+			if (sid) ptyBlocks.set(sid, label);
+		},
+		onUnblock: (id) => {
+			const sid = sessionOf(id);
+			if (sid) ptyBlocks.delete(sid);
+		},
+		onExit: (id) => {
+			const sid = sessionOf(id);
+			if (sid) ptyBlocks.delete(sid);
+			db.updateManager(id, { state: 'idle', pid: null, endedAt: Date.now() });
+		},
+	});
+
+	const reaper = createReaper({ root, log: (m) => process.stdout.write(`${m}\n`) });
+	reaper.sweep();
+	const pool = createPool({ root, log: (m) => process.stdout.write(`${m}\n`) });
+
 	let world = buildWorld({ db, sinceMs, ptyBlocks });
 	let fingerprint = worldFingerprint(world);
 	/** blocker hash → true, so an alert fires once per blocker, not per tick. */
@@ -66,7 +95,7 @@ export async function start({ port = DEFAULT_PORT, sinceMs } = {}) {
 		port,
 		token,
 		getWorld: () => world,
-		onMessage: (msg) => handleMessage(msg, { db, root }),
+		onMessage: (msg) => handleMessage(msg, { db, root, ptys, pool, reaper }),
 	});
 
 	await http.listen();
@@ -91,8 +120,41 @@ export async function start({ port = DEFAULT_PORT, sinceMs } = {}) {
 	tick.unref?.();
 
 	const url = `http://127.0.0.1:${port}/?token=${token}`;
+	// Adopt what a previous run already prepared before building anything new:
+	// the pool is in-memory, and without this every restart silently paid for
+	// another full dependency install.
+	void pool
+		.adopt(db.societies(), {
+			managers: db.managers(),
+			onSurplus: async (society, spare) => {
+				const removed = await removeWorktree({
+					repoPath: society.repoPath,
+					worktreePath: spare.worktreePath,
+					force: true,
+					root,
+				});
+				if (removed.queuedForDeletion) reaper.enqueue(removed.queuedForDeletion);
+			},
+		})
+		.then(() => pool.replenish(db.societies()))
+		.catch(() => pool.replenish(db.societies()));
+
+	// The transcript failure is silent, so say something while it is still
+	// cheap to act on.
+	const envReport = environmentReport();
+	if (envReport.contaminated) {
+		process.stdout.write(
+			`environnement assaini : ${envReport.droppedEnvVars} variables CLAUDE_CODE_* retirées ` +
+				`(sinon les sessions n'écriraient aucun transcript)\n`,
+		);
+	}
+	if (envReport.binResolved === false) {
+		process.stdout.write(`attention : claude introuvable à ${envReport.bin}\n`);
+	}
+
 	const shutdown = async () => {
 		clearInterval(tick);
+		ptys.killAll();
 		await http.close();
 		try {
 			db.close();
@@ -108,7 +170,7 @@ export async function start({ port = DEFAULT_PORT, sinceMs } = {}) {
 		});
 	}
 
-	return { url, port, token, db, http, root, shutdown, getWorld: () => world, ptyBlocks };
+	return { url, port, token, db, http, root, ptys, pool, reaper, shutdown, getWorld: () => world, ptyBlocks };
 }
 
 /**
@@ -136,17 +198,53 @@ function fireAlerts(world, alerted, http) {
 	for (const h of [...alerted.keys()]) if (!live.has(h)) alerted.delete(h);
 }
 
-async function handleMessage(msg, { db, root }) {
+async function handleMessage(msg, { db, root, ptys, pool, reaper }) {
+	const societyOf = (id) => db.societies().find((s) => s.id === id) ?? null;
 	try {
 		switch (msg?.type) {
 			case 'ping':
 				return { ok: true, pong: Date.now() };
 			case 'society:list':
 				return { ok: true, societies: db.societies() };
-			case 'society:add':
-				return await addSociety(db, msg.target, { root });
+			case 'society:add': {
+				const r = await addSociety(db, msg.target, { root });
+				// Start warming a workspace straight away, so the first hire in a
+				// freshly added society is instant rather than 37 seconds.
+				if (r.ok) pool?.replenish([societyOf(r.id)].filter(Boolean));
+				return r;
+			}
 			case 'society:remove':
 				return removeSociety(db, msg.id);
+
+			case 'manager:hire':
+				return await hire({
+					db,
+					pool,
+					ptys,
+					society: societyOf(msg.societyId),
+					mission: msg.mission,
+					root,
+					log: (m) => process.stdout.write(`${m}\n`),
+				});
+			case 'manager:stop':
+				return stopManager({ db, ptys, managerId: msg.managerId });
+			case 'manager:dismiss':
+				return await dismissManager({
+					db,
+					ptys,
+					reaper,
+					managerId: msg.managerId,
+					force: Boolean(msg.force),
+					root,
+				});
+
+			case 'pty:input':
+				return { ok: ptys.write(msg.managerId, msg.data) };
+			case 'pty:resize':
+				return { ok: ptys.resize(msg.managerId, msg.cols, msg.rows) };
+			case 'pty:attach':
+				return { ok: true, buffer: ptys.buffer(msg.managerId), live: ptys.has(msg.managerId) };
+
 			default:
 				return { ok: false, error: `message inconnu : ${msg?.type ?? '(aucun)'}` };
 		}

@@ -120,18 +120,51 @@ function ensureSociety(s) {
 				<h2></h2>
 				<span class="ro" hidden>lecture seule</span>
 				<span class="meta"></span>
+				<button class="soc-hire" type="button" title="embaucher un manager" hidden>+ manager</button>
 				<button class="soc-remove" type="button" title="retirer du village" hidden>×</button>
 			</header>
+			<form class="hire" hidden>
+				<input type="text" autocomplete="off" placeholder="Quelle mission ?" />
+				<button type="submit">Embaucher</button>
+			</form>
 			<div class="teams"></div>`;
 		el._h2 = el.querySelector('h2');
 		el._ro = el.querySelector('.ro');
 		el._meta = el.querySelector('.meta');
 		el._rm = el.querySelector('.soc-remove');
+		el._hireBtn = el.querySelector('.soc-hire');
+		el._hireForm = el.querySelector('.hire');
 		el._teams = el.querySelector('.teams');
+
+		el._hireBtn.addEventListener('click', () => {
+			el._hireForm.hidden = !el._hireForm.hidden;
+			if (!el._hireForm.hidden) el._hireForm.querySelector('input').focus();
+		});
+		el._hireForm.addEventListener('submit', async (e) => {
+			e.preventDefault();
+			const input = el._hireForm.querySelector('input');
+			const mission = input.value.trim();
+			if (!mission) return;
+			const btn = el._hireForm.querySelector('button');
+			btn.disabled = true;
+			btn.textContent = 'préparation…';
+			const r = await send({ type: 'manager:hire', societyId: el.dataset.sid, mission });
+			btn.disabled = false;
+			btn.textContent = 'Embaucher';
+			if (r.ok) {
+				input.value = '';
+				el._hireForm.hidden = true;
+			} else {
+				btn.textContent = 'Embaucher';
+				alert(r.error ?? 'échec de l’embauche');
+			}
+		});
 		societies.set(s.id, el);
 	}
+	el.dataset.sid = s.id;
 	el._rm.hidden = !s.managed;
 	el._rm.dataset.id = s.id;
+	el._hireBtn.hidden = !s.managed;
 	if (el._h2.textContent !== s.name) el._h2.textContent = s.name;
 	el._ro.hidden = s.managed;
 	const meta = [s.defaultBranch, `${s.managers.length} manager${s.managers.length > 1 ? 's' : ''}`]

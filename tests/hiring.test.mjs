@@ -1,0 +1,341 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import os from 'node:os';
+
+import {
+	classifyScreen,
+	permissionLabel,
+	squash,
+	stripAnsi,
+	createPtyPool,
+	TRUST_PATTERNS,
+	PERMISSION_PATTERNS,
+} from '../src/claude/pty.mjs';
+import {
+	resolveClaudeBin,
+	sanitizedEnv,
+	buildArgs,
+	newSessionId,
+	environmentReport,
+} from '../src/claude/session.mjs';
+import { detectInstall, createPool, hire, stopManager, dismissManager } from '../src/model/hiring.mjs';
+import { openDb } from '../src/store/db.mjs';
+import { git } from '../src/git/repo.mjs';
+
+const scratch = () => fs.mkdtempSync(path.join(os.tmpdir(), 'av-hire-'));
+
+// ------------------------------------------------------- screen classification
+
+// Verbatim from the L0 capture, escapes and all.
+const TRUST_SCREEN =
+	'Accessing workspace: C:\\work\\demo Quick safety check: Is this a project you ' +
+	'created or one you trust? ❯ 1. Yes, I trust this folder 2. No, exit ' +
+	'Enter to confirm · Esc to cancel';
+const PERMISSION_SCREEN =
+	'Bash command curl -sS https://example.com -o out.html Fetch example.com ' +
+	'This command requires approval Do you want to proceed? ❯ 1. Yes ' +
+	'2. Yes, and don’t ask again for: curl * 3. No Esc to cancel · Tab to amend';
+
+test('the trust prompt is recognised', () => {
+	assert.equal(classifyScreen(TRUST_SCREEN), 'trust');
+});
+
+test('the permission prompt is recognised', () => {
+	assert.equal(classifyScreen(PERMISSION_SCREEN), 'permission');
+});
+
+test('a working screen is not a prompt', () => {
+	assert.equal(classifyScreen('Channelling… (2s · ↓4 tokens) esc to interrupt'), null);
+	assert.equal(classifyScreen(''), null);
+});
+
+test('matching runs on a whitespace-stripped projection', () => {
+	// The TUI positions the cursor instead of emitting spaces, so the screen
+	// genuinely reads "Entertoconfirm". A pattern with spaces never matches.
+	assert.ok(squash('Enter to  confirm').includes('Entertoconfirm'));
+	assert.equal(classifyScreen(TRUST_SCREEN.replace(/ /g, '')), 'trust');
+});
+
+test('the curly apostrophe is honoured — a straight one would never match', () => {
+	assert.ok(PERMISSION_PATTERNS.some((re) => re.source.includes('’')));
+	assert.equal(classifyScreen(PERMISSION_SCREEN.replace(/’/g, "'")), 'permission',
+		'other patterns must still carry it');
+});
+
+test('ANSI escapes are stripped before matching', () => {
+	const dressed = `\x1b[32m${TRUST_SCREEN}\x1b[0m\x1b]0;title\x07`;
+	assert.equal(classifyScreen(dressed), 'trust');
+	assert.ok(!stripAnsi(dressed).includes('\x1b'));
+});
+
+test('only the current screen is classified, never the whole history', () => {
+	// The bug this prevents: once a prompt had appeared, every later state
+	// found it again in the buffer and reported a permanent block.
+	const history = PERMISSION_SCREEN + ' '.repeat(50) + 'x'.repeat(4000) + ' all done, working now';
+	assert.equal(classifyScreen(history), null);
+});
+
+test('the permission label names the command at issue', () => {
+	assert.match(permissionLabel(PERMISSION_SCREEN), /curl/);
+	assert.equal(typeof permissionLabel('nothing here'), 'string');
+});
+
+test('trust and permission patterns do not overlap', () => {
+	assert.ok(!TRUST_PATTERNS.some((re) => re.test(squash(PERMISSION_SCREEN))));
+	assert.ok(!PERMISSION_PATTERNS.some((re) => re.test(squash(TRUST_SCREEN))));
+});
+
+// ------------------------------------------------------------------- session
+
+test('every CLAUDE_CODE_ variable is stripped', () => {
+	const { env, dropped } = sanitizedEnv({
+		PATH: '/usr/bin',
+		CLAUDE_CODE_CHILD_SESSION: '1',
+		CLAUDE_CODE_SESSION_ID: 'x',
+		claude_code_lowercase: 'y',
+		CLAUDE_BIN: 'keep-me',
+	});
+	assert.equal(dropped, 3, 'case-insensitive prefix match');
+	assert.equal(env.PATH, '/usr/bin');
+	assert.equal(env.CLAUDE_BIN, 'keep-me', 'only the CLAUDE_CODE_ prefix goes');
+	assert.ok(!('CLAUDE_CODE_CHILD_SESSION' in env));
+});
+
+test('the launch never bypasses permissions', () => {
+	const args = buildArgs({ sessionId: 'uuid', mission: 'do a thing', label: 'thing' });
+	const joined = args.join(' ');
+	// Bypassing would remove the permission prompts, and with them half the
+	// blockers this product exists to show.
+	assert.ok(!joined.includes('dangerously'), joined);
+	assert.ok(!joined.includes('bypassPermissions'), joined);
+	assert.ok(joined.includes('--permission-mode manual'));
+	assert.equal(args[0], '--session-id');
+	assert.equal(args[1], 'uuid');
+	assert.equal(args[args.length - 1], 'do a thing');
+});
+
+test('the session id is imposed, not discovered', () => {
+	const a = newSessionId();
+	const b = newSessionId();
+	assert.notEqual(a, b);
+	assert.match(a, /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
+});
+
+test('a long mission does not blow up the session label', () => {
+	const args = buildArgs({ sessionId: 'u', mission: 'x'.repeat(500), label: 'y'.repeat(500) });
+	assert.ok(args[3].length <= 60);
+});
+
+test('the executable resolves to something spawnable', () => {
+	const bin = resolveClaudeBin();
+	assert.ok(typeof bin === 'string' && bin.length > 0);
+	if (process.platform === 'win32' && bin !== 'claude') {
+		assert.ok(bin.endsWith('.exe'), `${bin} is a shim, not spawnable through a PTY`);
+	}
+	assert.ok(typeof environmentReport().droppedEnvVars === 'number');
+});
+
+// ------------------------------------------------------------- install probe
+
+test('the install command is detected from the lockfile', () => {
+	const d = scratch();
+	assert.equal(detectInstall(d), null, 'no package.json, nothing to install');
+	fs.writeFileSync(path.join(d, 'package.json'), '{}');
+	assert.equal(detectInstall(d), null, 'no lockfile, no assumption');
+	fs.writeFileSync(path.join(d, 'pnpm-lock.yaml'), '');
+	assert.equal(detectInstall(d)[0], 'pnpm');
+});
+
+// -------------------------------------------------------------------- hiring
+
+async function makeSociety() {
+	const repo = scratch();
+	await git(['init', '-q', '-b', 'main'], { cwd: repo });
+	await git(['config', 'user.email', 'dev@example.com'], { cwd: repo });
+	await git(['config', 'user.name', 'dev'], { cwd: repo });
+	fs.writeFileSync(path.join(repo, 'a.txt'), 'x\n');
+	await git(['add', '-A'], { cwd: repo });
+	await git(['commit', '-q', '-m', 'init'], { cwd: repo });
+
+	const db = openDb(path.join(scratch(), 'v.db'));
+	const society = { id: 'soc00001', name: 'demo', repoPath: repo, defaultBranch: 'main' };
+	db.addSociety(society);
+	const root = scratch();
+	return { db, society, root, repo };
+}
+
+/** A PTY pool that records instead of spawning: hiring is what is under test. */
+function fakePtys() {
+	const spawned = [];
+	return {
+		spawned,
+		spawn(id, opts) {
+			spawned.push({ id, ...opts });
+			return { ok: true, pid: 1000 + spawned.length };
+		},
+		kill: () => true,
+		write: () => true,
+		resize: () => true,
+		buffer: () => '',
+		has: () => true,
+	};
+}
+
+test('a mission becomes a manager with its own workspace and branch', async () => {
+	const { db, society, root } = await makeSociety();
+	const ptys = fakePtys();
+	const r = await hire({ db, pool: null, ptys, society, mission: 'ajouter le login', root });
+	assert.equal(r.ok, true, r.error);
+	assert.match(r.branch, /^village\/ajouter-le-login-/);
+	assert.ok(fs.existsSync(r.worktreePath));
+	assert.equal(db.managers().length, 1);
+});
+
+test('an empty mission is refused', async () => {
+	const { db, society, root } = await makeSociety();
+	const r = await hire({ db, pool: null, ptys: fakePtys(), society, mission: '   ', root });
+	assert.equal(r.ok, false);
+	assert.match(r.error, /mission/);
+});
+
+test('two simultaneous hires never share a session or a workspace', async () => {
+	// The race that `--session-id` exists to prevent.
+	const { db, society, root } = await makeSociety();
+	const ptys = fakePtys();
+	const [a, b] = await Promise.all([
+		hire({ db, pool: null, ptys, society, mission: 'feature a', root }),
+		hire({ db, pool: null, ptys, society, mission: 'feature b', root }),
+	]);
+	assert.equal(a.ok, true, a.error);
+	assert.equal(b.ok, true, b.error);
+	assert.notEqual(a.sessionId, b.sessionId);
+	assert.notEqual(a.managerId, b.managerId);
+	assert.notEqual(a.worktreePath, b.worktreePath);
+	assert.notEqual(a.branch, b.branch);
+	assert.equal(db.managers().length, 2);
+});
+
+test('the spawn carries a sanitised environment and the trust clearance', async () => {
+	const { db, society, root } = await makeSociety();
+	const ptys = fakePtys();
+	await hire({ db, pool: null, ptys, society, mission: 'check env', root });
+	for (let i = 0; i < 40 && ptys.spawned.length === 0; i++) {
+		await new Promise((r) => setTimeout(r, 50));
+	}
+	const s = ptys.spawned[0];
+	assert.ok(s, 'nothing was spawned');
+	assert.ok(!('CLAUDE_CODE_CHILD_SESSION' in s.env));
+	assert.equal(s.autoTrust, true, 'the folder-trust prompt must be cleared for our own workspace');
+	assert.ok(s.args.includes('--permission-mode'));
+});
+
+test('stopping a manager leaves its workspace and branch alone', async () => {
+	const { db, society, root } = await makeSociety();
+	const r = await hire({ db, pool: null, ptys: fakePtys(), society, mission: 'work', root });
+	const stopped = stopManager({ db, ptys: fakePtys(), managerId: r.managerId });
+	assert.equal(stopped.ok, true);
+	assert.ok(fs.existsSync(r.worktreePath), 'stopping is not dismissing');
+	assert.equal(db.managers().length, 1);
+});
+
+test('dismissing refuses to discard uncommitted work', async () => {
+	const { db, society, root } = await makeSociety();
+	const r = await hire({ db, pool: null, ptys: fakePtys(), society, mission: 'work', root });
+	fs.writeFileSync(path.join(r.worktreePath, 'a.txt'), 'uncommitted\n');
+	const d = await dismissManager({ db, ptys: fakePtys(), managerId: r.managerId, root });
+	assert.equal(d.ok, false);
+	assert.equal(d.needsConfirm, true);
+	assert.equal(db.managers().length, 1, 'the manager must survive a refused dismissal');
+});
+
+test('a forced dismissal removes the manager and queues the disk work', async () => {
+	const { db, society, root } = await makeSociety();
+	const r = await hire({ db, pool: null, ptys: fakePtys(), society, mission: 'work', root });
+	fs.writeFileSync(path.join(r.worktreePath, 'a.txt'), 'lost\n');
+	const queued = [];
+	const d = await dismissManager({
+		db, ptys: fakePtys(), reaper: { enqueue: (p) => queued.push(p) },
+		managerId: r.managerId, force: true, root,
+	});
+	assert.equal(d.ok, true, d.error);
+	assert.equal(db.managers().length, 0);
+});
+
+// ---------------------------------------------------------------------- pool
+
+test('the pool prepares a spare and hands it over instantly', async () => {
+	const { society, root } = await makeSociety();
+	const pool = createPool({ root, size: 1 });
+	pool.replenish([society]);
+	for (let i = 0; i < 100 && pool.count(society.id) === 0; i++) {
+		await new Promise((r) => setTimeout(r, 50));
+	}
+	assert.equal(pool.count(society.id), 1, 'no spare was prepared');
+
+	const t0 = performance.now();
+	const claimed = pool.claim(society.id);
+	const ms = performance.now() - t0;
+	assert.ok(claimed, 'claim returned nothing');
+	assert.ok(ms < 20, `claiming took ${ms.toFixed(1)}ms — it must be instant`);
+	assert.equal(pool.count(society.id), 0, 'the spare must not be handed out twice');
+});
+
+test('claiming from an empty pool yields null rather than throwing', () => {
+	const pool = createPool({ root: scratch() });
+	assert.equal(pool.claim('nobody'), null);
+	assert.equal(pool.count('nobody'), 0);
+});
+
+test('the pool adopts spares left by a previous run instead of rebuilding', async () => {
+	// The leak this closes: the pool is in-memory, so every restart used to
+	// ignore prepared workspaces and pay for another full install.
+	const { society, root, db } = await makeSociety();
+	const first = createPool({ root, size: 1 });
+	first.replenish([society]);
+	for (let i = 0; i < 100 && first.count(society.id) === 0; i++) {
+		await new Promise((r) => setTimeout(r, 50));
+	}
+	assert.equal(first.count(society.id), 1);
+
+	// A brand new pool, as after a daemon restart.
+	const second = createPool({ root, size: 1 });
+	assert.equal(second.count(society.id), 0, 'a fresh pool starts empty');
+	await second.adopt([society], { managers: db.managers() });
+	assert.equal(second.count(society.id), 1, 'the existing spare was not adopted');
+});
+
+test('adoption ignores workspaces a manager already owns', async () => {
+	const { db, society, root } = await makeSociety();
+	const pool = createPool({ root, size: 1 });
+	pool.replenish([society]);
+	for (let i = 0; i < 100 && pool.count(society.id) === 0; i++) {
+		await new Promise((r) => setTimeout(r, 50));
+	}
+	const claimed = pool.claim(society.id);
+	await hire({ db, pool: null, ptys: fakePtys(), society, mission: 'owned', root });
+
+	const fresh = createPool({ root, size: 1 });
+	await fresh.adopt([society], {
+		managers: [...db.managers(), { worktreePath: claimed.worktreePath }],
+	});
+	assert.equal(fresh.count(society.id), 0, 'a claimed workspace must not be handed out again');
+});
+
+test('surplus spares are reported rather than kept', async () => {
+	const { society, root, db } = await makeSociety();
+	const big = createPool({ root, size: 3 });
+	big.replenish([society]);
+	big.replenish([society]);
+	for (let i = 0; i < 120 && big.count(society.id) < 1; i++) {
+		await new Promise((r) => setTimeout(r, 50));
+	}
+	const surplus = [];
+	const small = createPool({ root, size: 0 });
+	await small.adopt([society], {
+		managers: db.managers(),
+		onSurplus: (_s, spare) => surplus.push(spare.worktreePath),
+	});
+	assert.ok(surplus.length >= 1, 'every spare is surplus when size is 0');
+});

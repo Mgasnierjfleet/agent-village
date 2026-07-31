@@ -28,13 +28,13 @@ Taille relative : **S** = quelques fichiers, mécanique · **M** = logique nouve
 | M2 — Socle du daemon | ✅ clos | 22 |
 | M3 — Village en lecture | ✅ clos | budget 40 agents à vérifier au navigateur |
 | M4 — Sociétés | ✅ clos | 18 |
-| M5 — Workspaces git | à faire | |
-| M6 — Embauche et sessions | à faire | |
+| M5 — Workspaces git | ✅ clos | 18 |
+| M6 — Embauche et sessions | ✅ clos | 27 |
 | M7 — Terminal interactif | à faire | |
 | M8 — Blocages et notifications | partiel — le rendu et les notifications sont faits en M3, la détection reste | |
 | M9 — Fin de mission et résilience | à faire | |
 
-**72 tests verts.** La garde `MAX_PATH` a été avancée de M5 à M4, parce que `roots.mjs` devait exister pour décider où cloner : le daemon refuse désormais de démarrer si la racine ne laisse pas assez de marge.
+**121 tests verts.** La garde `MAX_PATH` a été avancée de M5 à M4, parce que `roots.mjs` devait exister pour décider où cloner : le daemon refuse désormais de démarrer si la racine ne laisse pas assez de marge.
 
 ---
 
