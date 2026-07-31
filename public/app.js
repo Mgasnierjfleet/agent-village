@@ -1,0 +1,225 @@
+/**
+ * Render loop.
+ *
+ * Reconciliation is by id and elements are reused, never rebuilt: recreating
+ * the DOM would restart every CSS animation on every tick, so a working agent
+ * would stutter once a second instead of moving (RFC §3.10).
+ */
+import { createCharacter, updateCharacter } from './character.js';
+
+const TOKEN = new URLSearchParams(location.search).get('token') ?? '';
+const village = document.getElementById('village');
+const countsEl = document.getElementById('counts');
+const linkEl = document.getElementById('link');
+const notifyBtn = document.getElementById('notify');
+
+/** id → element, for every level of the tree. */
+const societies = new Map();
+const teams = new Map();
+const chars = new Map();
+
+// ------------------------------------------------------------------ notifications
+
+if ('Notification' in window && Notification.permission === 'default') {
+	notifyBtn.hidden = false;
+	notifyBtn.addEventListener('click', async () => {
+		await Notification.requestPermission();
+		notifyBtn.hidden = Notification.permission !== 'default';
+	});
+}
+
+function notify(alert) {
+	const title = `${alert.agent} attend une réponse`;
+	const body = `${alert.society} — ${alert.blocker.label}`;
+	if ('Notification' in window && Notification.permission === 'granted') {
+		try {
+			new Notification(title, { body, tag: alert.blocker.hash, renotify: false });
+		} catch {
+			/* some platforms refuse without a service worker */
+		}
+	}
+	beep(alert.blocker.kind);
+}
+
+/** Two tones, so a permission and a question are distinguishable by ear. */
+let audio;
+function beep(kind) {
+	try {
+		audio ??= new (window.AudioContext ?? window.webkitAudioContext)();
+		if (audio.state === 'suspended') audio.resume();
+		const t = audio.currentTime;
+		const osc = audio.createOscillator();
+		const gain = audio.createGain();
+		osc.type = 'sine';
+		osc.frequency.setValueAtTime(kind === 'permission' ? 520 : 780, t);
+		osc.frequency.setValueAtTime(kind === 'permission' ? 390 : 980, t + 0.11);
+		gain.gain.setValueAtTime(0.0001, t);
+		gain.gain.exponentialRampToValueAtTime(0.16, t + 0.02);
+		gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.32);
+		osc.connect(gain).connect(audio.destination);
+		osc.start(t);
+		osc.stop(t + 0.34);
+	} catch {
+		/* audio is a nicety, never a failure */
+	}
+}
+
+// ------------------------------------------------------------------------ render
+
+function renderCounts(c) {
+	const spec = [
+		['au travail', c.working, false],
+		['bloqués', c.blocked, true],
+		['terminés', c.done, false],
+		['inactifs', c.idle, false],
+		['total', c.total, false],
+	];
+	for (const [label, n, alarm] of spec) {
+		const id = `count-${label}`;
+		let el = countsEl.querySelector(`[data-k="${id}"]`);
+		if (!el) {
+			el = document.createElement('span');
+			el.dataset.k = id;
+			el.className = 'pill';
+			el.innerHTML = `<b></b><span></span>`;
+			countsEl.append(el);
+		}
+		el.querySelector('b').textContent = n ?? 0;
+		el.querySelector('span').textContent = label;
+		el.classList.toggle('alarm', Boolean(alarm && n));
+		el.hidden = !n && label !== 'total';
+	}
+}
+
+function ensureSociety(s) {
+	let el = societies.get(s.id);
+	if (!el) {
+		el = document.createElement('section');
+		el.className = 'society';
+		el.innerHTML = `
+			<header>
+				<h2></h2>
+				<span class="ro" hidden>lecture seule</span>
+				<span class="meta"></span>
+			</header>
+			<div class="teams"></div>`;
+		el._h2 = el.querySelector('h2');
+		el._ro = el.querySelector('.ro');
+		el._meta = el.querySelector('.meta');
+		el._teams = el.querySelector('.teams');
+		societies.set(s.id, el);
+	}
+	if (el._h2.textContent !== s.name) el._h2.textContent = s.name;
+	el._ro.hidden = s.managed;
+	const meta = [s.defaultBranch, `${s.managers.length} manager${s.managers.length > 1 ? 's' : ''}`]
+		.filter(Boolean)
+		.join(' · ');
+	if (el._meta.textContent !== meta) el._meta.textContent = meta;
+	el.classList.toggle(
+		'has-blocked',
+		s.managers.some((m) => m.blocker || m.subagents.some((a) => a.blocker)),
+	);
+	return el;
+}
+
+function ensureTeam(m) {
+	let el = teams.get(m.id);
+	if (!el) {
+		el = document.createElement('div');
+		el.className = 'team';
+		el.innerHTML = `<div class="team-mgr"></div><div class="team-subs"></div>`;
+		el._mgr = el.querySelector('.team-mgr');
+		el._subs = el.querySelector('.team-subs');
+		teams.set(m.id, el);
+	}
+	return el;
+}
+
+function ensureChar(key, host, big) {
+	let el = chars.get(key);
+	if (!el) {
+		el = createCharacter({ big });
+		chars.set(key, el);
+	}
+	if (el.parentElement !== host) host.append(el);
+	return el;
+}
+
+function render(world) {
+	renderCounts(world.counts ?? {});
+
+	const liveSoc = new Set();
+	const liveTeam = new Set();
+	const liveChar = new Set();
+
+	if (!world.societies?.length) {
+		village.replaceChildren(document.getElementById('tpl-empty').content.cloneNode(true));
+		societies.clear();
+		teams.clear();
+		chars.clear();
+		return;
+	}
+	village.querySelector('.empty')?.remove();
+
+	world.societies.forEach((s, si) => {
+		liveSoc.add(s.id);
+		const sEl = ensureSociety(s);
+		if (village.children[si] !== sEl) village.insertBefore(sEl, village.children[si] ?? null);
+
+		s.managers.forEach((m, mi) => {
+			liveTeam.add(m.id);
+			const tEl = ensureTeam(m);
+			if (sEl._teams.children[mi] !== tEl) {
+				sEl._teams.insertBefore(tEl, sEl._teams.children[mi] ?? null);
+			}
+
+			const mKey = `m:${m.id}`;
+			liveChar.add(mKey);
+			updateCharacter(ensureChar(mKey, tEl._mgr, true), {
+				...m,
+				name: m.title ?? m.mission ?? m.sessionId.slice(0, 8),
+			});
+
+			m.subagents.forEach((a) => {
+				const aKey = `a:${m.id}:${a.id}`;
+				liveChar.add(aKey);
+				updateCharacter(ensureChar(aKey, tEl._subs, false), a);
+			});
+		});
+	});
+
+	for (const [k, el] of chars) if (!liveChar.has(k)) (el.remove(), chars.delete(k));
+	for (const [k, el] of teams) if (!liveTeam.has(k)) (el.remove(), teams.delete(k));
+	for (const [k, el] of societies) if (!liveSoc.has(k)) (el.remove(), societies.delete(k));
+}
+
+// ------------------------------------------------------------------------ stream
+
+function connect() {
+	const es = new EventSource(`/api/stream?token=${encodeURIComponent(TOKEN)}`);
+	es.addEventListener('open', () => {
+		linkEl.textContent = 'en ligne';
+		linkEl.className = 'on';
+	});
+	es.addEventListener('world', (e) => {
+		try {
+			render(JSON.parse(e.data));
+		} catch {
+			/* a malformed frame must not stop the loop */
+		}
+	});
+	es.addEventListener('alert', (e) => {
+		try {
+			notify(JSON.parse(e.data));
+		} catch {
+			/* ignore */
+		}
+	});
+	es.addEventListener('error', () => {
+		linkEl.textContent = 'reconnexion…';
+		linkEl.className = '';
+		// EventSource reconnects on its own; nothing to do but say so.
+	});
+}
+
+connect();
