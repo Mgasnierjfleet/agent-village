@@ -9,8 +9,26 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
+import { spawn } from 'node:child_process';
 import { start, stop, status, DEFAULT_PORT } from './src/daemon/daemon.mjs';
 import { HOME } from './src/store/db.mjs';
+
+/** Open a URL in the default browser, best effort — never fatal. */
+function openBrowser(url) {
+	const [cmd, args] =
+		process.platform === 'win32'
+			? // `start` is a cmd builtin; the empty string is the window title,
+				// without which a quoted URL would be taken for one.
+				['cmd', ['/c', 'start', '', url]]
+			: process.platform === 'darwin'
+				? ['open', [url]]
+				: ['xdg-open', [url]];
+	try {
+		spawn(cmd, args, { detached: true, stdio: 'ignore', windowsHide: true }).unref();
+	} catch {
+		/* the URL is printed above anyway */
+	}
+}
 
 const argv = process.argv.slice(2);
 const cmd = argv.find((a) => !a.startsWith('-')) ?? 'start';
@@ -23,6 +41,10 @@ switch (cmd) {
 			const d = await start({ port });
 			process.stdout.write(`agent-village en écoute\n\n  ${d.url}\n\n`);
 			process.stdout.write('Ctrl+C pour arrêter. Le jeton est dans ~/.agent-village/token\n');
+			// Open the browser ourselves: the token exists to stop other local
+			// processes driving the daemon, but making the user paste 64
+			// characters was friction with no security value.
+			if (!argv.includes('--no-open')) openBrowser(d.url);
 		} catch (e) {
 			process.stderr.write(`${e.message}\n`);
 			process.exit(1);

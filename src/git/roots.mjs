@@ -13,6 +13,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
+import { execFileSync } from 'node:child_process';
 
 /** Win32 path limit. Everything below reasons in characters remaining. */
 export const MAX_PATH = 260;
@@ -53,7 +54,6 @@ export const gcRoot = (root = resolveShortRoot()) => path.join(root, 'gc');
 export function longPathsEnabled() {
 	if (process.platform !== 'win32') return true;
 	try {
-		const { execFileSync } = require('node:child_process');
 		const out = execFileSync(
 			'reg',
 			['query', 'HKLM\\SYSTEM\\CurrentControlSet\\Control\\FileSystem', '/v', 'LongPathsEnabled'],

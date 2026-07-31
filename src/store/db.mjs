@@ -53,18 +53,38 @@ export function openDb(file = path.join(HOME, 'village.db')) {
 	db.exec('PRAGMA journal_mode = WAL');
 	db.exec('PRAGMA foreign_keys = ON');
 	db.exec(SCHEMA);
+
+	/**
+	 * Fold the write-ahead log back into the database after every mutation.
+	 *
+	 * The daemon is a long-lived process that can be killed abruptly, and the
+	 * data here is a handful of rows: leaving days of societies and managers
+	 * living only in a .wal file buys nothing and risks everything. Cheap at
+	 * this size, and it keeps an external reader from seeing an empty database.
+	 */
+	const flush = () => {
+		try {
+			db.exec('PRAGMA wal_checkpoint(TRUNCATE)');
+		} catch {
+			/* a concurrent reader can block a checkpoint; the next write retries */
+		}
+	};
+
 	return {
 		raw: db,
+		flush,
 
 		addSociety(s) {
 			db.prepare(
 				`INSERT INTO societies (id, name, repo_path, origin, default_branch, created_at)
 				 VALUES (?, ?, ?, ?, ?, ?)`,
 			).run(s.id, s.name, s.repoPath, s.origin ?? null, s.defaultBranch, Date.now());
+			flush();
 			return s.id;
 		},
 		removeSociety(id) {
 			db.prepare('DELETE FROM societies WHERE id = ?').run(id);
+			flush();
 		},
 		societies() {
 			return db
@@ -93,6 +113,7 @@ export function openDb(file = path.join(HOME, 'village.db')) {
 				m.state ?? 'preparing',
 				Date.now(),
 			);
+			flush();
 			return m.id;
 		},
 		updateManager(id, patch) {
@@ -108,9 +129,11 @@ export function openDb(file = path.join(HOME, 'village.db')) {
 			if (!cols.length) return;
 			vals.push(id);
 			db.prepare(`UPDATE managers SET ${cols.join(', ')} WHERE id = ?`).run(...vals);
+			flush();
 		},
 		removeManager(id) {
 			db.prepare('DELETE FROM managers WHERE id = ?').run(id);
+			flush();
 		},
 		managers() {
 			return db.prepare('SELECT * FROM managers ORDER BY created_at').all().map(rowToManager);

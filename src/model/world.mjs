@@ -12,6 +12,7 @@
  */
 import path from 'node:path';
 import { listSessions, readAgent, readSubagentMeta } from '../claude/transcripts.mjs';
+import { isInside } from '../daemon/security.mjs';
 import fs from 'node:fs';
 
 /** Decode the project folder name back into something readable. */
@@ -120,7 +121,19 @@ export function buildWorld({ db, now = Date.now(), sinceMs, ptyBlocks = new Map(
 			continue;
 		}
 
-		// External session: bucket it under a read-only society per project.
+		// A session the app did not start, but running inside a repository the
+		// app knows, belongs to that society. Without this, adding a project you
+		// already work in makes it appear twice: once managed and empty, once
+		// read-only with all the real sessions in it.
+		const host = societies.find(
+			(s) => s.repoPath && agent.cwd && isInside(agent.cwd, s.repoPath),
+		);
+		if (host) {
+			host.managers.push(manager);
+			continue;
+		}
+
+		// Otherwise: bucket it under a read-only society per project folder.
 		const key = sess.projectSlug;
 		if (!external.has(key)) {
 			external.set(key, {
