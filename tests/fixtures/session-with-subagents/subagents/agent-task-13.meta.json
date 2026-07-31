@@ -1,0 +1,13 @@
+{
+ "agentType": "task-13",
+ "description": "lorem ipsum dolor sit amet con",
+ "name": "task-13",
+ "spawnDepth": 0,
+ "model": "haiku",
+ "taskKind": "in_process_teammate",
+ "teamName": "session-demo",
+ "color": "purple",
+ "planModeRequired": false,
+ "customAgentType": "general-purpose",
+ "permissionMode": "bypassPermissions"
+}

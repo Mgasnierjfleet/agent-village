@@ -1,0 +1,13 @@
+{
+ "agentType": "task-10",
+ "description": "lorem ipsum dolor sit amet con",
+ "name": "task-10",
+ "spawnDepth": 0,
+ "model": "sonnet",
+ "taskKind": "in_process_teammate",
+ "teamName": "session-demo",
+ "color": "pink",
+ "planModeRequired": false,
+ "customAgentType": "general-purpose",
+ "permissionMode": "bypassPermissions"
+}

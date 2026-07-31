@@ -59,7 +59,32 @@ Monorepo pnpm réaliste, Windows 11, NTFS, store pnpm chaud.
 
 Le lot a fait exactement ce pour quoi il existait : trois hypothèses de conception invalidées avant la première ligne de code produit, dont une (`MAX_PATH`) qui n'était identifiée nulle part au RFC et qui aurait produit des workspaces fantômes non supprimables chez l'utilisateur.
 
-**Reste à faire dans M0** : capture de l'invite de permission et fixtures anonymisées.
+### Résultats de la capture PTY — 2026-07-31
+
+Sonde : `tools/record-permission-prompt.mjs`, qui enregistre le flux brut horodaté plutôt que de tester des motifs supposés.
+
+**Quatre découvertes, dont une critique.**
+
+1. **`CLAUDE_CODE_CHILD_SESSION` hérité désactive l'écriture des transcripts.** La sonde a créé son dossier projet, exécuté sa commande, et laissé le dossier **vide — aucun `.jsonl`**. Toute la lecture d'état de §3.3 en dépend, et la panne est **silencieuse** : le village s'afficherait vide, sans erreur. Se produit dès que le daemon est lancé depuis un terminal Claude Code, c'est-à-dire le geste le plus naturel pour ce produit. → assainissement de tout le préfixe `CLAUDE_CODE_` + auto-test au démarrage (§3.4).
+2. **L'invite « Do you trust this folder? » frappe chaque workspace neuf.** Le daemon en crée un par embauche : chaque manager naîtrait bloqué avant d'avoir travaillé. → la préparation d'un workspace du pool doit lever la confiance (§3.7).
+3. **Le shim `claude` n'est pas spawnable via PTY** (code 2, zéro octet). La cible est un binaire natif `claude.exe`. Passer par `cmd.exe /c` marcherait mais interposerait un processus : `kill()` atteindrait l'enveloppe, pas Claude. → `resolveClaudeBin()` (§3.4).
+4. **Calibration de la détection** : seuil de silence porté de 800 ms à **1 500 ms** (silences observés : 1 612 et 2 554 ms) ; le motif se cherche sur **l'écran courant, pas le tampon accumulé** — erreur commise dans la sonde, qui signalait un blocage permanent une fois la première invite passée ; comparaison sur une projection **sans espaces**, le TUI positionnant le curseur au lieu d'émettre des espaces.
+
+**Prémisse des permissions : validée au second essai.** Le premier test, sur `echo HELLO`, n'avait produit aucune invite et laissait croire que les permissions ne bloquaient jamais — la commande était simplement jugée inoffensive. Avec une commande réellement sensible (`curl` : réseau sortant + écriture de fichier), l'invite apparaît :
+
+```
+This command requires approval
+Do you want to proceed?
+❯ 1. Yes
+  2. Yes, and don’t ask again for: curl *
+  3. No          Esc to cancel · Tab to amend · ctrl+e to explain
+```
+
+Le test était mauvais, pas l'hypothèse. Motifs consignés au RFC §3.5, avec un piège d'encodage que seule une capture révèle : l'apostrophe de `don’t` est typographique (U+2019), un motif écrit avec `'` ne correspondra jamais.
+
+**Correctif d'environnement validé de bout en bout** : `dropped 6 CLAUDE_CODE_* vars` puis `transcript written? YES`. La session écrit bien son `.jsonl` une fois l'environnement assaini.
+
+**Reste à faire dans M0** : les trois fixtures de transcripts anonymisées.
 
 ---
 

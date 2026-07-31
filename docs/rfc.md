@@ -158,12 +158,30 @@ Le daemon génère l'uuid **avant** le lancement :
 
 ```js
 const sessionId = crypto.randomUUID();
-pty.spawn('claude', [
+pty.spawn(resolveClaudeBin(), [
   '--session-id', sessionId,
   '--name', missionLabel,          // titre lisible dans /resume et le titre de fenêtre
   mission,                          // prompt initial
-], { cwd: worktreePath, cols, rows, env: process.env });
+], { cwd: worktreePath, cols, rows, env: sanitizedEnv() });
 ```
+
+Les deux appels de cette ligne ne sont pas cosmétiques : chacun corrige un échec observé au lot L0.
+
+**`sanitizedEnv()` — sans quoi rien ne fonctionne.** Un processus Claude Code lancé depuis un environnement portant `CLAUDE_CODE_CHILD_SESSION` **n'écrit aucun transcript**. Mesuré : la sonde L0 a créé son dossier projet, exécuté sa commande, et laissé le dossier vide — pas un seul `.jsonl`. Toute la lecture d'état de §3.3 dépend de ces fichiers, et l'échec est **silencieux** : le village s'afficherait vide, sans erreur, sans indice.
+
+Six variables `CLAUDE_CODE_*` ont été observées dans un environnement contaminé (`CHILD_SESSION`, `SESSION_ID`, `SSE_PORT`, `EXPERIMENTAL_AGENT_TEAMS`, `ENTRYPOINT`, `EXECPATH`). Le daemon retire donc **tout le préfixe `CLAUDE_CODE_`** de l'environnement transmis, plutôt que de maintenir une liste noire qui se périmera.
+
+Le cas n'est pas théorique : il se produit dès que l'utilisateur lance le daemon depuis un terminal Claude Code — ce qui est le geste le plus naturel du monde pour ce produit précis.
+
+**Auto-test au démarrage.** Parce que la panne est silencieuse, le daemon vérifie au premier lancement qu'une session éphémère produit bien un `.jsonl`, et refuse de démarrer sinon avec un message explicite. Un village vide doit être un village vide, jamais une panne déguisée.
+
+**`resolveClaudeBin()` — le shim n'est pas spawnable.** Sous Windows, `claude` sur le `PATH` est un `.cmd` qui appelle un binaire natif `claude.exe`. Le spawner via PTY échoue (code 2, zéro octet, observé). Passer par `cmd.exe /c` fonctionnerait mais interposerait un processus entre le daemon et la session : `kill()` atteindrait l'enveloppe, pas Claude. On résout donc le binaire et on le lance directement.
+
+```js
+// %APPDATA%\npm\node_modules\@anthropic-ai\claude-code\bin\claude.exe
+```
+
+Surchargeable par `CLAUDE_BIN` pour les installations non standard.
 
 Le transcript est ensuite localisé par recherche directe :
 
@@ -187,7 +205,55 @@ C'est le cœur fonctionnel du produit et le point le plus subtil du design.
 
 **Source B — le flux du PTY.** Une demande de **permission** n'est pas garantie d'apparaître dans le transcript avant d'être tranchée : c'est une interaction d'interface, pas un appel d'outil. Le transcript ne conserve que la trace *après* décision (`toolDenialKind` en cas de refus). S'appuyer uniquement sur la source A raterait donc la moitié des blocages.
 
-Comme le daemon possède le PTY, il inspecte le flux sortant : après **800 ms de silence**, si la queue du buffer correspond à un motif d'invite (`❯ 1. Yes`, `Do you want to`, `[y/n]`), le manager passe en `blocked` / `permission`. Le silence est la condition discriminante : un agent qui produit encore du texte n'attend pas.
+Comme le daemon possède le PTY, il inspecte le flux sortant : après un silence, si l'écran correspond à un motif d'invite, le manager passe en `blocked`. Le silence est la condition discriminante : un agent qui produit encore du texte n'attend pas.
+
+**Calibration mesurée au lot L0.** Une capture réelle a validé le principe et corrigé trois détails :
+
+- **Seuil de silence : 1 500 ms**, pas 800. Les silences observés avant un écran stable étaient de 1 612 ms et 2 554 ms. 800 ms produisait des faux positifs pendant les pauses de génération.
+- **Le motif se cherche sur l'écran courant, jamais sur le tampon accumulé.** Erreur commise dans la sonde : une fois la première invite apparue, toutes les analyses suivantes la retrouvaient dans l'historique et signalaient un blocage permanent. Le test porte sur la queue du buffer.
+- **La comparaison se fait sur une projection sans espaces.** Le TUI positionne le curseur au lieu d'émettre des espaces ; après retrait des échappements, les mots sont collés (`Entertoconfirm`, `❯1.Yes,Itrustthisfolder`). Un motif contenant une espace ne correspondra jamais.
+
+Deux invites bloquantes ont été capturées, de structures distinctes.
+
+**Confiance du dossier** — au premier lancement dans un répertoire neuf :
+
+```
+❯ 1. Yes, I trust this folder
+  2. No, exit
+Enter to confirm · Esc to cancel
+```
+
+**Permission d'outil** — la prémisse centrale de ce paragraphe, désormais **vérifiée** :
+
+```
+Bash command
+  curl -sS https://example.com -o probe-out.html
+  Fetch example.com to a local file
+This command requires approval
+Do you want to proceed?
+❯ 1. Yes
+  2. Yes, and don’t ask again for: curl *
+  3. No
+Esc to cancel · Tab to amend · ctrl+e to explain
+```
+
+Motifs retenus, exprimés sur la projection sans espaces :
+
+| Motif | Nature |
+|---|---|
+| `Thiscommandrequiresapproval` | permission — le plus spécifique, à privilégier |
+| `Doyouwanttoproceed?` | permission |
+| `Esctocancel·Tabtoamend` | permission — pied de l'invite |
+| `❯1.Yes,Itrustthisfolder` | confiance du dossier |
+| `Entertoconfirm·Esctocancel` | confiance du dossier |
+
+**Piège d'encodage** : l'option 2 contient une apostrophe typographique `’` (U+2019), pas `'`. Un motif écrit avec l'apostrophe droite ne correspondra jamais. C'est le genre de détail qu'aucune spécification ne donne et que seule une capture révèle.
+
+**Note de méthode.** Le premier essai, sur `echo HELLO`, n'a produit aucune invite et a fait croire que les permissions ne bloquaient jamais. La commande était simplement jugée inoffensive. C'est le test qui était mauvais, pas l'hypothèse — une sonde de permission doit employer une commande réellement sensible (réseau sortant, écriture hors périmètre) pour prouver quoi que ce soit.
+
+**Observation annexe** : le `Bash` de Claude Code s'exécute en bac à sable, réseau sortant coupé, et son répertoire de travail se résout en chemin POSIX (`/tmp/claude/…`) et non en chemin Windows. Sans effet sur la détection, mais à garder en tête pour tout ce qui compare des chemins.
+
+**Conséquence immédiate sur §3.7 : l'invite de confiance frappe chaque nouveau workspace.** Le daemon crée un répertoire neuf à chaque embauche ; chaque manager naîtrait donc bloqué sur « Is this a project you created or one you trust? » avant d'avoir travaillé une seconde. La préparation d'un workspace du pool doit inclure la levée de cette confiance, hors du regard de l'utilisateur.
 
 **Limitation documentée** : les sessions externes (lancées hors de l'app) n'ont pas de PTY appartenant au daemon. Leurs blocages de permission sont invisibles ; seules leurs questions le sont. C'est acceptable — l'app est censée devenir le terminal.
 
@@ -431,4 +497,5 @@ Décisions techniques prises à la rédaction du RFC :
 - Faut-il signaler qu'un fichier a été modifié par deux managers de la même société avant que l'utilisateur ne merge ? Détectable par intersection des `--name-only`, mais l'ergonomie du signalement n'est pas tranchée.
 - Sort d'un manager `done` depuis plusieurs jours : archivage automatique du personnage, ou accumulation dans le village ?
 - Relance du daemon au démarrage de la machine, et reprise automatique ou non des managers interrompus.
-- Les motifs d'invite de permission de §3.5 sont un couplage à l'affichage de Claude Code, plus fragile que le reste. Un canal plus stable existe-t-il ? À réexaminer après la capture du lot L0.
+- Les motifs d'invite de §3.5 sont un couplage à l'affichage de Claude Code, plus fragile que le reste. Un canal plus stable existe-t-il ?
+- Le seuil de silence de 1 500 ms n'a pas produit de faux positif sur une génération de 14 s, mais ce n'est pas une preuve. À surveiller sur des tours longs avec pauses de réflexion ; le repli serait d'exiger deux échantillons consécutifs plutôt que d'allonger le seuil.
