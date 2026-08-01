@@ -33,14 +33,19 @@ function subagent(id: string, state: Subagent['state'] = 'working'): Subagent {
   };
 }
 
-function manager(id: string, subs: Subagent[] = [], state: Manager['state'] = 'working'): Manager {
+function manager(
+  id: string,
+  subs: Subagent[] = [],
+  state: Manager['state'] = 'working',
+  tree: { branch?: string; worktreePath?: string } = {},
+): Manager {
   return {
     id,
     sessionId: `sess-${id}`,
     title: `mission ${id}`,
     mission: `mission ${id}`,
-    branch: 'village/x',
-    worktreePath: 'C:/av/w/a/b',
+    branch: tree.branch ?? `village/${id}`,
+    worktreePath: tree.worktreePath ?? `C:/av/w/soc1/${id}`,
     model: 'opus',
     state,
     action: 'edit',
@@ -136,6 +141,82 @@ describe('la réconciliation du village', () => {
     fixture.componentRef.setInput('society', society([manager('m1')]));
     fixture.detectChanges();
     expect(fixture.nativeElement.classList.contains('has-blocked')).toBe(false);
+  });
+
+  /*
+   * The structure the village is actually about: one repository, several
+   * isolated checkouts, each with its own manager and that manager's team.
+   * The branch used to appear nowhere, so parallel work was indistinguishable
+   * from a crowd of characters in one room.
+   */
+  it('regroupe par worktree, une carte par branche', () => {
+    fixture.componentRef.setInput(
+      'society',
+      society([
+        manager('m1', [subagent('a1')], 'working', { branch: 'village/auth' }),
+        manager('m2', [], 'working', { branch: 'village/paiement' }),
+      ]),
+    );
+    fixture.detectChanges();
+
+    const cards = fixture.nativeElement.querySelectorAll('.worktree');
+    expect(cards.length).toBe(2);
+    const branches = [...fixture.nativeElement.querySelectorAll('.wt-branch')].map((e: Element) =>
+      e.textContent?.trim(),
+    );
+    expect(branches).toEqual(['village/auth', 'village/paiement']);
+  });
+
+  it('rassemble sous un seul arbre principal les sessions du dépôt lui-même', () => {
+    // Sessions the app did not start all report the repository's own directory.
+    const repo = 'C:/Projets/agent-village';
+    fixture.componentRef.setInput(
+      'society',
+      society([
+        manager('m1', [], 'working', { worktreePath: repo, branch: 'master' }),
+        manager('m2', [], 'idle', { worktreePath: repo, branch: 'master' }),
+      ]),
+    );
+    fixture.detectChanges();
+
+    const cards = fixture.nativeElement.querySelectorAll('.worktree');
+    expect(cards.length).toBe(1);
+    expect(cards[0].classList.contains('is-main')).toBe(true);
+    expect(fixture.nativeElement.querySelectorAll('.team').length).toBe(2);
+  });
+
+  it('le niveau worktree ne casse pas la réutilisation des noeuds', () => {
+    // The invariant has to survive the extra nesting, or the animations die
+    // with it.
+    const build = () =>
+      society([
+        manager('m1', [subagent('a1')], 'working', { branch: 'village/auth' }),
+        manager('m2', [], 'working', { branch: 'village/paiement' }),
+      ]);
+
+    fixture.componentRef.setInput('society', build());
+    fixture.detectChanges();
+    const first = svgOf();
+
+    for (let i = 0; i < 3; i++) {
+      fixture.componentRef.setInput('society', build());
+      fixture.detectChanges();
+      expect(svgOf()).toBe(first);
+    }
+  });
+
+  it('marque le worktree bloqué, pas seulement la société', () => {
+    const blocked = manager('m1', [], 'blocked', { branch: 'village/auth' });
+    blocked.blocker = { kind: 'permission', label: 'curl *', hash: 'h9' };
+    fixture.componentRef.setInput(
+      'society',
+      society([blocked, manager('m2', [], 'working', { branch: 'village/paiement' })]),
+    );
+    fixture.detectChanges();
+
+    const cards = fixture.nativeElement.querySelectorAll('.worktree');
+    expect(cards[0].classList.contains('has-blocked')).toBe(true);
+    expect(cards[1].classList.contains('has-blocked')).toBe(false);
   });
 
   it('affiche « ! » pour une permission et « ? » pour une question', () => {

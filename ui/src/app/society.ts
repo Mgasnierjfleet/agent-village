@@ -10,6 +10,18 @@ import { ChangeDetectionStrategy, Component, computed, input, output, signal } f
 import { CharacterComponent } from './character';
 import type { Manager, Renderable, Society, Subagent } from './protocol';
 
+/** One isolated checkout: a branch, a directory, and the team working in it. */
+interface Worktree {
+  key: string;
+  path: string | null;
+  branch: string;
+  /** The repository's own directory, as opposed to a workspace the app made. */
+  isMain: boolean;
+  managers: Manager[];
+  agentCount: number;
+  blocked: boolean;
+}
+
 /** A manager has no name of its own; it is known by what it was asked to do. */
 export function managerAsRenderable(m: Manager): Renderable {
   return {
@@ -75,23 +87,35 @@ export function subagentAsRenderable(a: Subagent): Renderable {
       </form>
     }
 
-    <div class="teams">
-      @for (m of society().managers; track m.id) {
-        <div class="team">
-          <div class="team-mgr">
-            <app-character
-              [agent]="renderManager(m)"
-              [big]="true"
-              [clickable]="m.driveable"
-              (click)="managerClick.emit(m)"
-            />
-          </div>
-          <div class="team-subs">
-            @for (a of m.subagents; track a.id) {
-              <app-character [agent]="renderSubagent(a)" />
+    <div class="worktrees">
+      @for (w of worktrees(); track w.key) {
+        <section class="worktree" [class.is-main]="w.isMain" [class.has-blocked]="w.blocked">
+          <header class="wt-head">
+            <span class="wt-branch" [title]="w.path ?? ''">{{ w.branch }}</span>
+            @if (w.isMain) {
+              <span class="wt-tag">arbre principal</span>
             }
-          </div>
-        </div>
+            <span class="wt-count">{{ w.agentCount }} agent{{ w.agentCount > 1 ? 's' : '' }}</span>
+          </header>
+
+          @for (m of w.managers; track m.id) {
+            <div class="team">
+              <div class="team-mgr">
+                <app-character
+                  [agent]="renderManager(m)"
+                  [big]="true"
+                  [clickable]="m.driveable"
+                  (click)="managerClick.emit(m)"
+                />
+              </div>
+              <div class="team-subs">
+                @for (a of m.subagents; track a.id) {
+                  <app-character [agent]="renderSubagent(a)" />
+                }
+              </div>
+            </div>
+          }
+        </section>
       }
     </div>
   `,
@@ -109,10 +133,52 @@ export class SocietyComponent {
   readonly renderManager = managerAsRenderable;
   readonly renderSubagent = subagentAsRenderable;
 
+  /**
+   * The worktree is the unit of parallel work, so it is the unit on screen.
+   *
+   * One repository, several isolated checkouts, each on its own branch with
+   * its own manager and that manager's subagents — that is the whole point of
+   * M5, and it was invisible: the interface rendered characters, and the
+   * branch they were working on appeared nowhere.
+   *
+   * Grouping by path rather than by manager also does the right thing for
+   * sessions the app did not start: they all report the repository's own
+   * directory, so they gather under one "arbre principal" card instead of
+   * pretending to be isolated workspaces.
+   */
+  readonly worktrees = computed(() => {
+    const s = this.society();
+    const groups = new Map<string, Worktree>();
+
+    for (const m of s.managers) {
+      const key = m.worktreePath ?? m.branch ?? m.id;
+      let g = groups.get(key);
+      if (!g) {
+        const isMain = Boolean(s.repoPath && m.worktreePath === s.repoPath);
+        g = {
+          key,
+          path: m.worktreePath,
+          branch: m.branch ?? (isMain ? (s.defaultBranch ?? 'principal') : 'sans branche'),
+          isMain,
+          managers: [],
+          agentCount: 0,
+          blocked: false,
+        };
+        groups.set(key, g);
+      }
+      g.managers.push(m);
+      g.agentCount += 1 + m.subagents.length;
+      g.blocked ||= Boolean(m.blocker) || m.subagents.some((a) => a.blocker);
+    }
+
+    // The repository's own checkout first; the rest as the daemon ordered them.
+    return [...groups.values()].sort((a, b) => Number(b.isMain) - Number(a.isMain));
+  });
+
   readonly meta = computed(() => {
     const s = this.society();
-    const n = s.managers.length;
-    return [s.defaultBranch, `${n} manager${n > 1 ? 's' : ''}`].filter(Boolean).join(' · ');
+    const n = this.worktrees().length;
+    return [s.defaultBranch, `${n} worktree${n > 1 ? 's' : ''}`].filter(Boolean).join(' · ');
   });
 
   readonly hasBlocked = computed(() =>

@@ -164,8 +164,8 @@ form.hire button:disabled { opacity: 0.55; cursor: default; }
 .soc-remove:hover { color: #f4685f; }
 .soc-remove[hidden] { display: none; }
 
-.teams:empty::after {
-	content: 'aucun manager — personne n’a encore été embauché ici';
+.worktrees:empty::after {
+	content: 'aucun worktree — personne n’a encore été embauché ici';
 	display: block;
 	padding: 18px 13px;
 	color: var(--dim);
@@ -224,10 +224,61 @@ form.hire button:disabled { opacity: 0.55; cursor: default; }
 	padding: 1px 5px;
 }
 
+/* ---------------------------------------------------------------- worktree
+ *
+ * The level that was missing. A society is one repository; the parallel work
+ * happens in isolated checkouts, one branch each, and until now the branch
+ * appeared nowhere at all — the interface drew characters and left you to
+ * guess which tree they were standing in.
+ */
+.worktrees { padding: 8px; display: grid; gap: 8px; }
+
+.worktree {
+	border: 1px solid var(--line);
+	border-radius: 9px;
+	background: var(--bg);
+	overflow: hidden;
+}
+.worktree.has-blocked { border-color: var(--amber); }
+
+/* The repository's own checkout is not a workspace the app made: say so. */
+.worktree.is-main { background: transparent; border-style: dashed; }
+
+.wt-head {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	padding: 5px 10px;
+	border-bottom: 1px solid var(--line);
+	background: rgba(255, 255, 255, 0.015);
+}
+
+.wt-branch {
+	font-family: Cascadia Mono, Consolas, ui-monospace, monospace;
+	font-size: 11px;
+	color: var(--txt);
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	max-width: 60%;
+}
+.worktree.has-blocked .wt-branch { color: var(--amber); }
+
+.wt-tag {
+	font-size: 9.5px;
+	text-transform: uppercase;
+	letter-spacing: 0.5px;
+	color: var(--dim);
+	border: 1px solid var(--line);
+	border-radius: 4px;
+	padding: 0 4px;
+}
+.wt-count { margin-left: auto; font-size: 10.5px; color: var(--dim); }
+
 .team {
 	display: flex;
 	gap: 10px;
-	padding: 12px 13px;
+	padding: 10px;
 	border-bottom: 1px solid var(--line);
 }
 .team:last-child { border-bottom: 0; }

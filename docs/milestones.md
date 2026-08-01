@@ -34,9 +34,9 @@ Taille relative : **S** = quelques fichiers, mécanique · **M** = logique nouve
 | M8 — Blocages et notifications | ✅ clos | couvert par M1/M6 |
 | M9 — Fin de mission et résilience | ✅ clos | vérifié en conditions réelles |
 
-**139 tests verts** — 122 dans `npm test`, 12 dans `npm run test:pty`, 5 dans `npm --prefix ui test`. La suite PTY est séparée parce que node-pty laisse des handles ouverts sous Windows et empêchait le processus de se terminer.
+**143 tests verts** — 122 dans `npm test`, 12 dans `npm run test:pty`, 9 dans `npm --prefix ui test`. La suite PTY est séparée parce que node-pty laisse des handles ouverts sous Windows et empêchait le processus de se terminer.
 
-Le décompte a bougé deux fois : **−4 puis +2** au retrait du jeton (quatre tests disparaissent avec lui, deux le remplacent sur `Origin`), **+3** pour les fantômes du pool.
+Le décompte a bougé trois fois : **−4 puis +2** au retrait du jeton (quatre tests disparaissent avec lui, deux le remplacent sur `Origin`), **+3** pour les fantômes du pool, **+4** pour le niveau worktree.
 
 La garde `MAX_PATH` a été avancée de M5 à M4, parce que `roots.mjs` devait exister pour décider où cloner : le daemon refuse désormais de démarrer si la racine ne laisse pas assez de marge.
 
@@ -202,12 +202,24 @@ Premier rendu. À ce stade le village ne montre que les sessions lancées hors d
 - [ ] `public/character.js` — personnage SVG inline, props `state` et `color`. Un seul composant pour manager et sous-agent, la distinction est une variante de taille.
 - [ ] Une animation par état : `working` en mouvement continu, `thinking` respire, `idle` grisé immobile, `blocked` lève la main + bulle `?`, `done` assis.
 - [ ] `public/village.js` — boucle de rendu avec **réconciliation par `id`**. Les éléments DOM sont réutilisés, jamais reconstruits : sinon les animations CSS redémarrent à chaque tick.
-- [ ] Groupement visuel : société = panneau, manager + sa grappe de sous-agents = groupe solidaire.
+- [x] Groupement visuel à **trois niveaux** : société = le dépôt · worktree = une branche, un dossier isolé · manager + sa grappe de sous-agents = l'équipe qui y travaille.
 - [ ] Densité : case de 72 px, cible de 30 agents lisibles simultanément.
 - [ ] Test de charge : 40 agents synthétiques, mesurer les images par seconde.
 - [ ] Test de non-régression d'animation : sur trois ticks consécutifs sans changement d'état, vérifier qu'aucune animation n'est réinitialisée.
 
 **Acceptation :** les sessions Claude Code en cours sur la machine apparaissent et bougent en temps réel ; 40 agents tiennent 60 fps ; l'état de la flotte est lisible sans lire un mot.
+
+### Le worktree devient visible — 2026-07-31
+
+Le modèle de données portait le parallélisme depuis M5 — un workspace par manager, une branche chacun — mais **l'interface ne le montrait pas**. Elle dessinait des personnages, et la branche sur laquelle ils travaillaient n'apparaissait nulle part. Trois managers sur le même dépôt étaient indistinguables d'une foule dans une seule pièce, alors que l'isolation est précisément ce que le produit apporte.
+
+La hiérarchie affichée compte donc trois niveaux : **société** (le dépôt) → **worktree** (une branche, un dossier isolé) → **manager et ses sous-agents**.
+
+Le regroupement se fait par chemin de workspace, pas par manager. Conséquence utile : les sessions que l'app n'a pas lancées pointent toutes vers le répertoire du dépôt lui-même, donc elles se rassemblent sous une seule carte « arbre principal » au lieu de se faire passer pour des workspaces isolés. Elle est tracée en pointillés — ce n'est pas un workspace que l'app a créé.
+
+Le blocage est signalé au niveau du worktree en plus de la société : c'est là qu'on agit.
+
+Quatre tests, dont un qui vérifie que **le niveau de nesting supplémentaire ne casse pas la réutilisation des nœuds DOM** — sans quoi les animations mouraient avec lui.
 
 ### Les fantômes du pool — 2026-07-31
 
