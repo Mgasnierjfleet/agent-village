@@ -34,9 +34,9 @@ Taille relative : **S** = quelques fichiers, mécanique · **M** = logique nouve
 | M8 — Blocages et notifications | ✅ clos | couvert par M1/M6 |
 | M9 — Fin de mission et résilience | ✅ clos | vérifié en conditions réelles |
 
-**143 tests verts** — 122 dans `npm test`, 12 dans `npm run test:pty`, 9 dans `npm --prefix ui test`. La suite PTY est séparée parce que node-pty laisse des handles ouverts sous Windows et empêchait le processus de se terminer.
+**146 tests verts** — 123 dans `npm test`, 12 dans `npm run test:pty`, 11 dans `npm --prefix ui test`. La suite PTY est séparée parce que node-pty laisse des handles ouverts sous Windows et empêchait le processus de se terminer.
 
-Le décompte a bougé trois fois : **−4 puis +2** au retrait du jeton (quatre tests disparaissent avec lui, deux le remplacent sur `Origin`), **+3** pour les fantômes du pool, **+4** pour le niveau worktree.
+Le décompte a bougé quatre fois : **−4 puis +2** au retrait du jeton (quatre tests disparaissent avec lui, deux le remplacent sur `Origin`), **+3** pour les fantômes du pool, **+4** pour le niveau worktree, **+3** pour la casse des chemins.
 
 La garde `MAX_PATH` a été avancée de M5 à M4, parce que `roots.mjs` devait exister pour décider où cloner : le daemon refuse désormais de démarrer si la racine ne laisse pas assez de marge.
 
@@ -220,6 +220,10 @@ Le regroupement se fait par chemin de workspace, pas par manager. Conséquence u
 Le blocage est signalé au niveau du worktree en plus de la société : c'est là qu'on agit.
 
 Quatre tests, dont un qui vérifie que **le niveau de nesting supplémentaire ne casse pas la réutilisation des nœuds DOM** — sans quoi les animations mouraient avec lui.
+
+**La casse de la lettre de lecteur, trouvée en usage réel.** `feature/recurrent2` s'affichait **deux fois** pour un même dépôt : cinq agents sous une carte, deux sous l'autre. Le `cwd` d'un transcript vient du shell qui a lancé la session, donc le même répertoire arrive tantôt en `C:\…`, tantôt en `c:\…`. Comparés comme des chaînes, ce sont deux endroits différents.
+
+Le défaut existait aussi un cran plus bas : `isInside` comparait caractère par caractère alors que les systèmes de fichiers Windows sont insensibles à la casse — une session déclarant `c:\` n'aurait pas été reconnue comme appartenant à une société enregistrée en `C:\`. `canonicalPath()` normalise séparateurs et casse, et n'abaisse la casse que pour les chemins à lettre de lecteur, pour qu'un système POSIX garde la sienne. Vérifié sur les données réelles : 2 cartes → 1, les sept managers réunis.
 
 ### Les fantômes du pool — 2026-07-31
 

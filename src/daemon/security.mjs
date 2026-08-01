@@ -86,12 +86,31 @@ export function admit(req, { port, requireOrigin = undefined }) {
 }
 
 /**
+ * Canonical form for comparing two paths.
+ *
+ * Windows filesystems are case-insensitive, and the case that reaches us is
+ * not ours to choose: `cwd` comes from whatever shell started the session, so
+ * the same directory arrives as both `C:\Users\…` and `c:\Users\…`. Compared
+ * as strings those are two different places, which is how one branch showed up
+ * as two separate worktrees on screen — five agents under one, two under the
+ * other.
+ *
+ * Lowercasing is applied only to paths that look like Windows drive paths, so
+ * a POSIX filesystem — where `/A` and `/a` really are different — keeps its
+ * case.
+ */
+export function canonicalPath(p) {
+	const resolved = path.resolve(String(p ?? ''));
+	return /^[a-z]:/i.test(resolved) ? resolved.toLowerCase() : resolved;
+}
+
+/**
  * Path containment — used wherever a caller-supplied path reaches the disk.
  * Resolves first, then checks: string prefixes are not enough against `..`.
  */
 export function isInside(child, parent) {
-	const c = path.resolve(child);
-	const p = path.resolve(parent);
+	const c = canonicalPath(child);
+	const p = canonicalPath(parent);
 	if (c === p) return true;
 	return c.startsWith(p.endsWith(path.sep) ? p : p + path.sep);
 }

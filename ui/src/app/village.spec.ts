@@ -185,6 +185,42 @@ describe('la réconciliation du village', () => {
     expect(fixture.nativeElement.querySelectorAll('.team').length).toBe(2);
   });
 
+  /*
+   * Observed in real use: `feature/recurrent2` rendered twice for one
+   * repository, five agents under one card and two under the other. The cwd
+   * recorded in a transcript comes from whatever shell started the session, so
+   * the same directory arrives as both `C:\…` and `c:\…`.
+   */
+  it('la casse de la lettre de lecteur ne scinde pas un worktree en deux', () => {
+    fixture.componentRef.setInput(
+      'society',
+      society([
+        manager('m1', [], 'idle', { worktreePath: 'C:\\Projets\\hsh', branch: 'feature/x' }),
+        manager('m2', [], 'idle', { worktreePath: 'c:\\Projets\\hsh', branch: 'feature/x' }),
+        // Separator style and a trailing slash are the same directory too.
+        manager('m3', [], 'idle', { worktreePath: 'C:/Projets/hsh/', branch: 'feature/x' }),
+      ]),
+    );
+    fixture.detectChanges();
+
+    expect(fixture.nativeElement.querySelectorAll('.worktree').length).toBe(1);
+    expect(fixture.nativeElement.querySelectorAll('.team').length).toBe(3);
+  });
+
+  it('reconnaît l’arbre principal malgré une casse différente', () => {
+    // society() declares repoPath as 'C:/Projets/agent-village'.
+    fixture.componentRef.setInput(
+      'society',
+      society([
+        manager('m1', [], 'idle', { worktreePath: 'c:\\Projets\\agent-village', branch: 'master' }),
+      ]),
+    );
+    fixture.detectChanges();
+
+    const card = fixture.nativeElement.querySelector('.worktree');
+    expect(card.classList.contains('is-main')).toBe(true);
+  });
+
   it('le niveau worktree ne casse pas la réutilisation des noeuds', () => {
     // The invariant has to survive the extra nesting, or the animations die
     // with it.

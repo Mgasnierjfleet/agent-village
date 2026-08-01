@@ -5,7 +5,13 @@ import path from 'node:path';
 import os from 'node:os';
 import net from 'node:net';
 
-import { isAllowedHost, isAllowedOrigin, isInside, admit } from '../src/daemon/security.mjs';
+import {
+	isAllowedHost,
+	isAllowedOrigin,
+	isInside,
+	admit,
+	canonicalPath,
+} from '../src/daemon/security.mjs';
 import { openDb } from '../src/store/db.mjs';
 import { createServer } from '../src/daemon/http.mjs';
 import {
@@ -113,6 +119,22 @@ test('path containment resolves before comparing', () => {
 	assert.ok(isInside(root, root));
 	assert.equal(isInside(path.join(root, '..', 'secret'), root), false);
 	assert.equal(isInside('/work/demo-evil/x', root), false, 'prefix match is not containment');
+});
+
+/*
+ * The drive letter's case is not ours to choose: `cwd` comes from whatever
+ * shell started the session, so the same directory arrives as both `C:\…` and
+ * `c:\…`. Compared as strings they are two different places — which is how one
+ * branch rendered as two worktrees, five agents under one and two under the
+ * other. Windows filesystems are case-insensitive; the comparison must be too.
+ */
+test('on Windows the drive letter case does not make two different paths', (t) => {
+	if (process.platform !== 'win32') return t.skip('sémantique propre à Windows');
+	assert.ok(isInside('c:\\Projets\\demo\\src', 'C:\\Projets\\demo'));
+	assert.ok(isInside('C:\\Projets\\demo', 'c:\\Projets\\demo'));
+	assert.equal(canonicalPath('C:\\Projets\\Demo'), canonicalPath('c:\\projets\\demo'));
+	// Containment must still refuse a sibling that merely shares a prefix.
+	assert.equal(isInside('c:\\Projets\\demo-evil\\x', 'C:\\Projets\\demo'), false);
 });
 
 // ---------------------------------------------------------------------- store

@@ -10,6 +10,24 @@ import { ChangeDetectionStrategy, Component, computed, input, output, signal } f
 import { CharacterComponent } from './character';
 import type { Manager, Renderable, Society, Subagent } from './protocol';
 
+/**
+ * Canonical form for comparing two paths.
+ *
+ * The case that reaches us is not ours to choose: `cwd` comes from whatever
+ * shell started the session, so the same directory arrives as both
+ * `C:\Users\…` and `c:\Users\…`. Grouped as raw strings those are two
+ * different worktrees, which is exactly how `feature/recurrent2` appeared
+ * twice — five agents under one card, two under another.
+ *
+ * Separators are unified too, and lowercasing is applied only to paths that
+ * look like Windows drive paths, so a POSIX path keeps its case.
+ */
+export function pathKey(p: string | null | undefined): string {
+  if (!p) return '';
+  const norm = String(p).replace(/[\\/]+/g, '\\').replace(/\\+$/, '');
+  return /^[a-z]:/i.test(norm) ? norm.toLowerCase() : norm;
+}
+
 /** One isolated checkout: a branch, a directory, and the team working in it. */
 interface Worktree {
   key: string;
@@ -151,10 +169,11 @@ export class SocietyComponent {
     const groups = new Map<string, Worktree>();
 
     for (const m of s.managers) {
-      const key = m.worktreePath ?? m.branch ?? m.id;
+      // Canonical, or the same directory in two casings splits into two cards.
+      const key = pathKey(m.worktreePath) || m.branch || m.id;
       let g = groups.get(key);
       if (!g) {
-        const isMain = Boolean(s.repoPath && m.worktreePath === s.repoPath);
+        const isMain = Boolean(s.repoPath && pathKey(m.worktreePath) === pathKey(s.repoPath));
         g = {
           key,
           path: m.worktreePath,
