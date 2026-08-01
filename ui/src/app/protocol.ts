@@ -116,6 +116,9 @@ export type OutboundMessage =
   | { type: 'manager:stop'; managerId: string }
   | { type: 'manager:wake'; managerId: string }
   | { type: 'manager:summary'; managerId: string }
+  | { type: 'manager:changes'; managerId: string }
+  | { type: 'manager:tree'; managerId: string }
+  | { type: 'manager:fileDiff'; managerId: string; path: string }
   | { type: 'manager:dismiss'; managerId: string; force?: boolean }
   | { type: 'pty:input'; managerId: string; data: string }
   | { type: 'pty:resize'; managerId: string; cols: number; rows: number }
@@ -146,6 +149,47 @@ export interface DismissReply extends Reply {
   needsConfirm?: boolean;
   reason?: 'dirty' | 'unmerged';
   count?: number;
+}
+
+/** `U` is untracked — a file git has never seen, so no diff mentions it. */
+export type ChangeStatus = 'A' | 'M' | 'D' | 'R' | 'C' | 'U';
+
+export interface ChangedFile {
+  path: string;
+  status: ChangeStatus;
+  insertions: number | null;
+  deletions: number | null;
+  binary: boolean;
+}
+
+export interface ChangesReply extends Reply {
+  base?: string;
+  branch?: string;
+  files?: ChangedFile[];
+}
+
+/** Every file in the project; `status` is present only on the changed ones. */
+export interface TreeFile {
+  path: string;
+  status?: ChangeStatus;
+  insertions?: number | null;
+  deletions?: number | null;
+}
+
+export interface TreeReply extends Reply {
+  base?: string;
+  branch?: string;
+  files?: TreeFile[];
+  truncated?: boolean;
+  total?: number;
+}
+
+export interface FileDiffReply extends Reply {
+  path?: string;
+  diff?: string;
+  untracked?: boolean;
+  tooLarge?: boolean;
+  size?: number;
 }
 
 export interface AttachReply extends Reply {

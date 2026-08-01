@@ -34,7 +34,7 @@ Taille relative : **S** = quelques fichiers, mécanique · **M** = logique nouve
 | M8 — Blocages et notifications | ✅ clos | couvert par M1/M6 |
 | M9 — Fin de mission et résilience | ✅ clos | vérifié en conditions réelles |
 
-**149 tests verts** — 122 dans `npm test`, 12 dans `npm run test:pty`, 15 dans `npm --prefix ui test`. La suite PTY est séparée parce que node-pty laisse des handles ouverts sous Windows et empêchait le processus de se terminer.
+**162 tests verts** — 122 dans `npm test`, 12 dans `npm run test:pty`, 28 dans `npm --prefix ui test`. La suite PTY est séparée parce que node-pty laisse des handles ouverts sous Windows et empêchait le processus de se terminer.
 
 Le décompte suit les décisions plutôt que la taille du code : il monte quand une règle est encodée, il redescend quand une règle disparaît. Le retrait des sessions externes en a supprimé plus qu’il n’en a ajouté, ce qui est le signe attendu quand un correctif enlève du produit au lieu d’en rajouter.
 
@@ -289,6 +289,7 @@ Isolation seule, sans lancement de session. Le jalon qui rend la parallélisatio
       3. Effacement via l'API à préfixe `\\?\`, **en file d'attente et en fond**. Jamais synchrone : la traversée seule dépasse 5 minutes.
 - [ ] État `deleting` affiché — le personnage quitte le village immédiatement, le disque se libère ensuite.
 - [ ] Gérer l'échec d'effacement (handle ouvert, antivirus) : réessai au prochain démarrage du daemon, jamais de blocage.
+- [x] **Explorateur de diff** : l'arborescence complète du projet, les fichiers modifiés en vert **et tous leurs dossiers parents avec eux**, le avant/après à droite, en plein écran. Un changement est enterré six dossiers plus bas : ne marquer que le fichier revient à le cacher, alors que le vert propagé transforme l'arbre en carte. Seuls les chemins menant à une modification sont dépliés à l'ouverture. La liste vient de `git ls-files`, jamais du disque — c'est ce qui tient `node_modules` dehors (1234 fichiers au lieu de cent mille sur un vrai projet).
 - [x] Diff de fin de mission : `git diff --stat <base>...HEAD` (trois points — ce que le manager a fait, pas ce que la base a bougé) + `git log --oneline`, **plus le travail en cours**. Constaté en usage : `base...HEAD` ne voit que le commité, et un manager au travail n'a rien commité — le panneau annonçait « aucun fichier modifié » sur un workspace qui venait d'être édité. `diff --stat HEAD` couvre l'indexé et le non-indexé, et les fichiers non suivis sont listés à part puisque aucun diff ne les montrera jamais.
 - [ ] Test : deux worktrees simultanés sur le même dépôt, écriture dans le même fichier depuis les deux, aucun conflit.
 - [ ] Test : suppression d'un workspace dont un fichier est verrouillé — le dépôt doit rester cohérent.

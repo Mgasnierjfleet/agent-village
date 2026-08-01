@@ -10,7 +10,14 @@ import { createServer, buildStamp } from './http.mjs';
 import { buildWorld, worldFingerprint } from '../model/world.mjs';
 import { addSociety, removeSociety } from '../model/societies.mjs';
 import { resolveShortRoot, checkPathBudget } from '../git/roots.mjs';
-import { createReaper, removeWorktree, summarise } from '../git/worktree.mjs';
+import {
+	createReaper,
+	removeWorktree,
+	summarise,
+	changedFiles,
+	fileDiff,
+	projectTree,
+} from '../git/worktree.mjs';
 import { createPtyPool } from '../claude/pty.mjs';
 import { createPool, hire, stopManager, dismissManager, wakeManager } from '../model/hiring.mjs';
 import { environmentReport } from '../claude/session.mjs';
@@ -236,6 +243,15 @@ function fireAlerts(world, alerted, http) {
 
 async function handleMessage(msg, { db, root, ptys, pool, reaper, onStopRequest }) {
 	const societyOf = (id) => db.societies().find((s) => s.id === id) ?? null;
+
+	/** Manager + the base its work is measured against, or a readable refusal. */
+	const worktreeOf = (managerId) => {
+		const m = db.managers().find((x) => x.id === managerId);
+		if (!m) return { ok: false, error: 'manager inconnu' };
+		const soc = societyOf(m.societyId);
+		if (!soc) return { ok: false, error: 'société inconnue' };
+		return { ok: true, m, base: soc.defaultBranch };
+	};
 	try {
 		switch (msg?.type) {
 			case 'ping':
@@ -286,6 +302,34 @@ async function handleMessage(msg, { db, root, ptys, pool, reaper, onStopRequest 
 					...(await summarise({ worktreePath: m.worktreePath, base: soc.defaultBranch })),
 				};
 			}
+			case 'manager:tree': {
+				// The whole project, with what this manager touched marked.
+				const ctx = worktreeOf(msg.managerId);
+				if (!ctx.ok) return ctx;
+				return {
+					...(await projectTree({ worktreePath: ctx.m.worktreePath, base: ctx.base })),
+					branch: ctx.m.branch,
+				};
+			}
+			case 'manager:changes': {
+				// Every file this manager touched, for the diff explorer's tree.
+				const ctx = worktreeOf(msg.managerId);
+				if (!ctx.ok) return ctx;
+				return {
+					...(await changedFiles({ worktreePath: ctx.m.worktreePath, base: ctx.base })),
+					branch: ctx.m.branch,
+				};
+			}
+			case 'manager:fileDiff': {
+				const ctx = worktreeOf(msg.managerId);
+				if (!ctx.ok) return ctx;
+				return await fileDiff({
+					worktreePath: ctx.m.worktreePath,
+					base: ctx.base,
+					rel: msg.path,
+				});
+			}
+
 			case 'manager:dismiss':
 				return await dismissManager({
 					db,

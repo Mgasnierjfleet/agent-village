@@ -117,6 +117,154 @@ export async function summarise({ worktreePath, base }) {
 }
 
 /**
+ * Every file this manager touched, committed or not, as a flat list.
+ *
+ * `<base>` with two dots and no second ref compares the base commit to the
+ * WORKING TREE, so committed and in-flight work arrive together — which is the
+ * only view that makes sense while a mission is running. Untracked files are
+ * fetched separately: no diff will ever mention them.
+ */
+export async function changedFiles({ worktreePath, base }) {
+	const [numstat, nameStatus, untracked] = await Promise.all([
+		git(['diff', '--numstat', base], { cwd: worktreePath }),
+		git(['diff', '--name-status', base], { cwd: worktreePath }),
+		git(['ls-files', '--others', '--exclude-standard'], { cwd: worktreePath }),
+	]);
+	if (!numstat.ok && !untracked.ok) {
+		return { ok: false, error: (numstat.stderr || 'diff impossible').slice(0, 200) };
+	}
+
+	/** path → status letter, from --name-status. */
+	const status = new Map();
+	for (const line of (nameStatus.stdout || '').split('\n').filter(Boolean)) {
+		const [letter, ...rest] = line.split('\t');
+		if (rest.length) status.set(rest[rest.length - 1], letter[0]);
+	}
+
+	const files = [];
+	for (const line of (numstat.stdout || '').split('\n').filter(Boolean)) {
+		const [add, del, file] = line.split('\t');
+		if (!file) continue;
+		files.push({
+			path: file,
+			status: status.get(file) ?? 'M',
+			// git writes "-" for binary files rather than a count.
+			insertions: add === '-' ? null : Number(add),
+			deletions: del === '-' ? null : Number(del),
+			binary: add === '-',
+		});
+	}
+
+	for (const file of (untracked.stdout || '').split('\n').filter(Boolean)) {
+		files.push({ path: file, status: 'U', insertions: null, deletions: null, binary: false });
+	}
+
+	files.sort((a, b) => a.path.localeCompare(b.path));
+	return { ok: true, base, files };
+}
+
+/** Beyond this, the tree stops being a tree and becomes a payload problem. */
+const MAX_TREE_FILES = 20_000;
+
+/**
+ * The whole project, with the changed files marked.
+ *
+ * Listing comes from git rather than from the filesystem, which is what keeps
+ * `node_modules` out: `ls-files` knows only tracked files, and
+ * `--others --exclude-standard` adds the untracked ones that .gitignore does
+ * not cover. Walking the directory instead would return a hundred thousand
+ * dependency files and drown the project in its own toolchain.
+ */
+export async function projectTree({ worktreePath, base }) {
+	const [tracked, untracked, changes] = await Promise.all([
+		git(['ls-files'], { cwd: worktreePath }),
+		git(['ls-files', '--others', '--exclude-standard'], { cwd: worktreePath }),
+		changedFiles({ worktreePath, base }),
+	]);
+	if (!tracked.ok) return { ok: false, error: (tracked.stderr || 'lecture impossible').slice(0, 200) };
+
+	const status = new Map();
+	for (const f of changes.ok ? changes.files : []) status.set(f.path, f);
+
+	const paths = new Set();
+	for (const line of (tracked.stdout || '').split('\n')) if (line) paths.add(line);
+	for (const line of (untracked.stdout || '').split('\n')) if (line) paths.add(line);
+	// A deleted file is absent from ls-files, but it is exactly what one wants
+	// to see marked in the tree.
+	for (const p of status.keys()) paths.add(p);
+
+	const all = [...paths].sort((a, b) => a.localeCompare(b));
+	const truncated = all.length > MAX_TREE_FILES;
+
+	return {
+		ok: true,
+		base,
+		truncated,
+		total: all.length,
+		files: all.slice(0, MAX_TREE_FILES).map((p) => {
+			const c = status.get(p);
+			return c
+				? { path: p, status: c.status, insertions: c.insertions, deletions: c.deletions }
+				: { path: p };
+		}),
+	};
+}
+
+/** Refuse anything that resolves outside the workspace. */
+function insideWorktree(worktreePath, rel) {
+	const target = path.resolve(worktreePath, rel);
+	const root = path.resolve(worktreePath);
+	return target === root || target.startsWith(root + path.sep);
+}
+
+const MAX_DIFF_BYTES = 400_000;
+
+/**
+ * The unified diff for one file, base → working tree.
+ *
+ * `rel` is caller-supplied, so it is checked against the workspace before it
+ * reaches git: it arrives from a browser, and `../../` is one keystroke away.
+ * It is also passed after `--`, so a path that looks like an option cannot
+ * become one.
+ */
+export async function fileDiff({ worktreePath, base, rel }) {
+	if (typeof rel !== 'string' || !rel || !insideWorktree(worktreePath, rel)) {
+		return { ok: false, error: 'chemin hors du workspace' };
+	}
+
+	const abs = path.resolve(worktreePath, rel);
+	const tracked = await git(['ls-files', '--error-unmatch', '--', rel], { cwd: worktreePath });
+
+	// Untracked: git has no "before" to diff against, so the whole file is new.
+	if (!tracked.ok) {
+		let content = '';
+		try {
+			const st = fs.statSync(abs);
+			if (st.size > MAX_DIFF_BYTES) {
+				return { ok: true, path: rel, untracked: true, tooLarge: true, size: st.size, diff: '' };
+			}
+			content = fs.readFileSync(abs, 'utf8');
+		} catch {
+			return { ok: false, error: 'fichier illisible' };
+		}
+		const body = content.split('\n').map((l) => `+${l}`).join('\n');
+		return {
+			ok: true,
+			path: rel,
+			untracked: true,
+			diff: `--- /dev/null\n+++ b/${rel}\n@@ nouveau fichier @@\n${body}`,
+		};
+	}
+
+	const r = await git(['diff', '--no-color', base, '--', rel], { cwd: worktreePath });
+	if (!r.ok) return { ok: false, error: (r.stderr || 'diff impossible').slice(0, 200) };
+	if (r.stdout.length > MAX_DIFF_BYTES) {
+		return { ok: true, path: rel, tooLarge: true, size: r.stdout.length, diff: '' };
+	}
+	return { ok: true, path: rel, diff: r.stdout };
+}
+
+/**
  * Remove a workspace, in the order that matters.
  *
  * 1. Prune first. This is the only step touching the user's repository; it is

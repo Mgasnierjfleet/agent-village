@@ -1,16 +1,17 @@
 /**
- * The diff panel, clicked rather than assumed.
+ * The diff explorer, clicked rather than assumed.
  *
- * The first fix to "diff ne fonctionne pas" corrected what the daemon
- * returned, and never checked that the panel rendered it. It did not. These
- * tests press the actual button.
+ * An earlier round changed what the diff printed and never once pressed the
+ * button — so the fix shipped, looked broken, and stayed "broken" for three
+ * more exchanges. These tests press it.
  */
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { signal } from '@angular/core';
 import { Subject } from 'rxjs';
-import type { Manager, SummaryReply } from './protocol';
+import type { FileDiffReply, Manager, TreeReply } from './protocol';
 import { TerminalComponent } from './terminal';
+import { parseUnifiedDiff } from './diff-modal';
 import { VillageService } from './village.service';
 
 function manager(): Manager {
@@ -32,7 +33,36 @@ function manager(): Manager {
   };
 }
 
-describe('le panneau diff', () => {
+/** The whole project, not only what changed: the tree is there to navigate. */
+const TREE: TreeReply = {
+  ok: true,
+  base: 'master',
+  branch: 'village/test-abc',
+  files: [
+    { path: 'README.md' },
+    { path: 'src/app/tab1.page.html', status: 'M', insertions: 4, deletions: 4 },
+    { path: 'src/app/nouveau.ts', status: 'U', insertions: null, deletions: null },
+    { path: 'src/lib/intact.ts' },
+  ],
+};
+
+const DIFF: FileDiffReply = {
+  ok: true,
+  path: 'src/app/tab1.page.html',
+  diff: [
+    'diff --git a/src/app/tab1.page.html b/src/app/tab1.page.html',
+    'index c421ce4..63deb6c 100644',
+    '--- a/src/app/tab1.page.html',
+    '+++ b/src/app/tab1.page.html',
+    '@@ -124,7 +124,7 @@',
+    ' <div class="segment-media">',
+    '-  width="400" loading="lazy">',
+    '+  width="400" loading="lazy" decoding="async">',
+    ' </div>',
+  ].join('\n'),
+};
+
+describe('l’explorateur de diff', () => {
   let fixture: ComponentFixture<TerminalComponent>;
   let send: ReturnType<typeof vi.fn>;
 
@@ -51,7 +81,7 @@ describe('le panneau diff', () => {
     }
   });
 
-  beforeEach(() => {
+  beforeEach(async () => {
     TestBed.resetTestingModule();
     send = vi.fn().mockResolvedValue({ ok: true });
     TestBed.configureTestingModule({
@@ -72,83 +102,114 @@ describe('le panneau diff', () => {
     });
     fixture = TestBed.createComponent(TerminalComponent);
     fixture.detectChanges();
-  });
 
-  const out = () => fixture.nativeElement.querySelector('.term-diff-out') as HTMLElement;
-  const diffButton = () => fixture.nativeElement.querySelector('.term-diff') as HTMLButtonElement;
-
-  async function openPanel() {
     send.mockResolvedValueOnce({ ok: true, buffer: '', live: true });
     await fixture.componentInstance.open(manager());
     fixture.detectChanges();
+  });
+
+  const modal = () => fixture.nativeElement.querySelector('.diff-modal');
+  const diffButton = () => fixture.nativeElement.querySelector('.term-diff') as HTMLButtonElement;
+
+  async function openExplorer(tree = TREE, diff = DIFF) {
+    send.mockResolvedValueOnce(tree).mockResolvedValueOnce(diff);
+    diffButton().click();
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
   }
 
-  it('est caché tant qu’on n’a pas cliqué', async () => {
-    await openPanel();
-    expect(out().hidden).toBe(true);
+  it('est fermé tant qu’on n’a pas cliqué', () => {
+    expect(modal()).toBeNull();
   });
 
-  it('affiche le travail en cours après un clic', async () => {
-    await openPanel();
+  it('s’ouvre sur l’arborescence du projet, pas seulement les changements', async () => {
+    await openExplorer();
+    expect(modal()).not.toBeNull();
+    expect(send).toHaveBeenCalledWith({ type: 'manager:tree', managerId: 'm1' });
 
-    const reply: SummaryReply = {
-      ok: true,
-      branch: 'village/test-abc',
-      commits: [],
-      stat: '',
-      workingStat: ' src/app.ts | 8 ++++----\n 1 file changed',
-      untracked: ['nouveau.txt'],
-      dirty: true,
-      dirtyCount: 2,
-    };
-    send.mockResolvedValueOnce(reply);
-
-    diffButton().click();
-    await fixture.whenStable();
-    fixture.detectChanges();
-
-    expect(send).toHaveBeenCalledWith({ type: 'manager:summary', managerId: 'm1' });
-    expect(out().hidden).toBe(false);
-    const text = out().textContent ?? '';
-    expect(text).toContain('village/test-abc');
-    expect(text).toContain('src/app.ts');
-    expect(text).toContain('nouveau.txt');
+    const names = [...fixture.nativeElement.querySelectorAll('.dm-name')].map((e: Element) =>
+      e.textContent?.trim(),
+    );
+    // Folders first, then files; `src/lib` is listed but stays folded.
+    expect(names).toEqual(['src', 'app', 'nouveau.ts', 'tab1.page.html', 'lib', 'README.md']);
   });
 
-  it('un second clic le referme', async () => {
-    await openPanel();
-    send.mockResolvedValueOnce({ ok: true, branch: 'b', commits: [], workingStat: 'x | 1 +' });
-
-    diffButton().click();
-    await fixture.whenStable();
-    fixture.detectChanges();
-    expect(out().hidden).toBe(false);
-
-    diffButton().click();
-    fixture.detectChanges();
-    expect(out().hidden).toBe(true);
+  it('colore en vert le fichier changé et ses dossiers parents', async () => {
+    await openExplorer();
+    const green = [...fixture.nativeElement.querySelectorAll('.dm-row.touched')].map((e: Element) =>
+      e.getAttribute('title'),
+    );
+    expect(green).toContain('src');
+    expect(green).toContain('src/app');
+    expect(green).toContain('src/app/tab1.page.html');
+    // Untouched siblings stay grey.
+    expect(green).not.toContain('src/lib');
+    expect(green).not.toContain('README.md');
   });
 
-  it('rapporte une erreur du daemon au lieu de rester vide', async () => {
-    await openPanel();
-    send.mockResolvedValueOnce({ ok: false, error: 'manager inconnu' });
-
-    diffButton().click();
-    await fixture.whenStable();
-    fixture.detectChanges();
-
-    expect(out().hidden).toBe(false);
-    expect(out().textContent).toContain('manager inconnu');
+  it('ouvre le premier fichier sans qu’on ait à cliquer', async () => {
+    await openExplorer();
+    expect(send).toHaveBeenCalledWith({
+      type: 'manager:fileDiff',
+      managerId: 'm1',
+      path: 'src/app/tab1.page.html',
+    });
+    const text = fixture.nativeElement.querySelector('.dm-lines')?.textContent ?? '';
+    expect(text).toContain('decoding="async"');
   });
 
-  it('dit explicitement quand il n’y a réellement rien', async () => {
-    await openPanel();
-    send.mockResolvedValueOnce({ ok: true, branch: 'b', commits: [], stat: '', workingStat: '', untracked: [] });
+  it('colore les lignes ajoutées et supprimées', async () => {
+    await openExplorer();
+    const kinds = [...fixture.nativeElement.querySelectorAll('.dm-line')].map((e: Element) =>
+      e.getAttribute('data-k'),
+    );
+    expect(kinds).toContain('add');
+    expect(kinds).toContain('del');
+    expect(kinds).toContain('hunk');
+  });
 
-    diffButton().click();
-    await fixture.whenStable();
-    fixture.detectChanges();
+  it('dit quand il n’y a rien à montrer', async () => {
+    await openExplorer({ ok: true, base: 'master', branch: 'b', files: [] });
+    expect(fixture.nativeElement.querySelector('.dm-note')?.textContent).toContain(
+      'aucun fichier modifié',
+    );
+  });
 
-    expect(out().textContent).toContain('rien de modifié');
+  it('rapporte une erreur du daemon plutôt que de rester vide', async () => {
+    await openExplorer({ ok: false, error: 'manager inconnu' });
+    expect(fixture.nativeElement.querySelector('.dm-err')?.textContent).toContain(
+      'manager inconnu',
+    );
+  });
+});
+
+/*
+ * A unified diff carries line numbers only in its hunk headers, so they are
+ * recomputed. Getting this wrong means the numbers beside the code are lies,
+ * which is worse than showing none.
+ */
+describe('la lecture d’un diff unifié', () => {
+  it('numérote les deux côtés à partir de l’en-tête de section', () => {
+    const lines = parseUnifiedDiff(
+      ['@@ -10,3 +20,4 @@', ' garde', '-vieux', '+neuf', '+ajout', ' fin'].join('\n'),
+    );
+    expect(lines.map((l) => [l.kind, l.before, l.after])).toEqual([
+      ['hunk', '', ''],
+      ['ctx', '10', '20'],
+      ['del', '11', ''],
+      ['add', '', '21'],
+      ['add', '', '22'],
+      ['ctx', '12', '23'],
+    ]);
+  });
+
+  it('écarte l’en-tête de git, qui n’est pas du contenu', () => {
+    const lines = parseUnifiedDiff(
+      ['diff --git a/x b/x', 'index 1..2 100644', '--- a/x', '+++ b/x', '@@ -1 +1 @@', '+a'].join('\n'),
+    );
+    expect(lines.map((l) => l.kind)).toEqual(['hunk', 'add']);
   });
 });
