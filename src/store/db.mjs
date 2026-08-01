@@ -45,6 +45,22 @@ CREATE TABLE IF NOT EXISTS managers (
   ended_at      INTEGER
 );
 CREATE INDEX IF NOT EXISTS managers_by_society ON managers(society_id);
+
+/*
+ * Which subagent templates a society works with.
+ *
+ * A table rather than a column, so removing a society takes its selection with
+ * it, and so a template name appears once per society rather than inside a
+ * blob nobody can query. The name references the library only by convention:
+ * templates are files on disk, and a foreign key to a directory is not a
+ * thing — a selection naming a template that has since been deleted is simply
+ * ignored when read.
+ */
+CREATE TABLE IF NOT EXISTS society_agents (
+  society_id    TEXT NOT NULL REFERENCES societies(id) ON DELETE CASCADE,
+  name          TEXT NOT NULL,
+  PRIMARY KEY (society_id, name)
+);
 `;
 
 export function openDb(file = path.join(HOME, 'village.db')) {
@@ -95,6 +111,23 @@ export function openDb(file = path.join(HOME, 'village.db')) {
 		societyByPath(repoPath) {
 			const r = db.prepare('SELECT * FROM societies WHERE repo_path = ?').get(repoPath);
 			return r ? rowToSociety(r) : null;
+		},
+
+		/** The templates this society hires with. */
+		societyAgents(societyId) {
+			return db
+				.prepare('SELECT name FROM society_agents WHERE society_id = ? ORDER BY name')
+				.all(societyId)
+				.map((r) => r.name);
+		},
+		/** Replaces the whole selection: the UI sends the set it wants, not a diff. */
+		setSocietyAgents(societyId, names) {
+			db.prepare('DELETE FROM society_agents WHERE society_id = ?').run(societyId);
+			const insert = db.prepare(
+				'INSERT OR IGNORE INTO society_agents (society_id, name) VALUES (?, ?)',
+			);
+			for (const name of names ?? []) insert.run(societyId, String(name));
+			flush();
 		},
 
 		addManager(m) {

@@ -34,7 +34,7 @@ Taille relative : **S** = quelques fichiers, mécanique · **M** = logique nouve
 | M8 — Blocages et notifications | ✅ clos | couvert par M1/M6 |
 | M9 — Fin de mission et résilience | ✅ clos | vérifié en conditions réelles |
 
-**201 tests verts** — 138 dans `npm test`, 12 dans `npm run test:pty`, 51 dans `npm --prefix ui test`. La suite PTY est séparée parce que node-pty laisse des handles ouverts sous Windows et empêchait le processus de se terminer.
+**204 tests verts** — 141 dans `npm test`, 12 dans `npm run test:pty`, 51 dans `npm --prefix ui test`. La suite PTY est séparée parce que node-pty laisse des handles ouverts sous Windows et empêchait le processus de se terminer.
 
 Le décompte suit les décisions plutôt que la taille du code : il monte quand une règle est encodée, il redescend quand une règle disparaît. Le retrait des sessions externes en a supprimé plus qu’il n’en a ajouté, ce qui est le signe attendu quand un correctif enlève du produit au lieu d’en rajouter.
 
@@ -244,6 +244,12 @@ Deux tests portent cette sémantique : **rien ne sort des murs** (un poste hors 
 **Bibliothèque de jeu : écartée, après recherche.** Phaser 4 est le plus complet mais pèse ~1 Mo pour de la physique, de l'audio et des scènes inutilisées ici, et veut posséder la boucle de rendu. PixiJS n'a ni caméra ni tilemap — il faudrait réécrire ce qui existe. Le renderer maison fait ~200 lignes testées, sans dépendance. Le vrai gain d'une bibliothèque serait l'édition de cartes (LDtk/Tiled) et les assets, pas le rendu.
 
 **MCP de pixel art : écartés pour la même raison que le CDN.** PixelLab, Sprite Cook et consorts sont des services distants, ce qui contredit §7 (rien ne quitte la machine). Un MCP local sur Aseprite serait l'exception acceptable. À défaut, un tileset CC0 empaqueté localement.
+
+**Tout se fait depuis la carte.** Cliquer une pièce — plutôt qu'un personnage — ouvre le panneau de la société : embaucher, choisir ses sous-agents, la retirer du village. La vue **Liste** garde l'affichage dense en cartes, mais plus rien n'y est exclusif.
+
+**Les sous-agents s'affectent par société.** La bibliothèque reste globale ; chaque société en choisit un sous-ensemble, et c'est celui-là que propose le formulaire d'embauche. Vingt modèles en cases à cocher à chaque embauche est inutilisable, et la plupart n'ont aucun sens sur un dépôt donné — un expert Angular n'a rien à faire dans un projet Rust. Le choix se fait là où c'est justement la tâche.
+
+Stocké dans une table `society_agents` plutôt qu'une colonne : retirer une société emporte son affectation, et un nom de modèle s'interroge au lieu de vivre dans un blob. Le nom ne référence la bibliothèque que par convention — les modèles sont des fichiers, et une clé étrangère vers un dossier n'existe pas ; une affectation nommant un modèle supprimé est simplement ignorée à la lecture.
 
 Une entrée **Liste** garde l'ancien affichage en cartes : la carte est plus lisible d'un coup d'œil, la liste reste plus dense.
 

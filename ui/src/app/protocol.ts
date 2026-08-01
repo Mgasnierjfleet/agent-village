@@ -72,6 +72,8 @@ export interface Society {
   defaultBranch: string | null;
   /** False for the read-only buckets that group external sessions. */
   managed: boolean;
+  /** Subagent templates this society hires with — a subset of the library. */
+  agents?: string[];
   managers: Manager[];
 }
 
@@ -112,6 +114,7 @@ export type OutboundMessage =
   | { type: 'society:list' }
   | { type: 'society:add'; target: string }
   | { type: 'society:remove'; id: string }
+  | { type: 'society:setAgents'; societyId: string; names: string[] }
   | { type: 'manager:hire'; societyId: string; mission: string; agents?: string[] }
   | { type: 'manager:agents'; managerId: string }
   | { type: 'manager:agentAdd'; managerId: string; name: string }

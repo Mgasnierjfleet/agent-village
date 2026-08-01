@@ -159,6 +159,52 @@ test('the store round-trips societies and managers', () => {
 	db.close();
 });
 
+/*
+ * A society picks the handful of subagent templates that make sense for its
+ * repository, so hiring offers a short list instead of the whole library — an
+ * Angular expert has no business being proposed on a Rust project.
+ */
+test('a society keeps its own selection of subagent templates', () => {
+	const db = openDb(path.join(scratch(), 'v.db'));
+	db.addSociety({ id: 's1', name: 'a', repoPath: 'C:/work/a', defaultBranch: 'main' });
+	db.addSociety({ id: 's2', name: 'b', repoPath: 'C:/work/b', defaultBranch: 'main' });
+
+	assert.deepEqual(db.societyAgents('s1'), [], 'aucune affectation au départ');
+
+	db.setSocietyAgents('s1', ['relecteur', 'archi']);
+	assert.deepEqual(db.societyAgents('s1'), ['archi', 'relecteur'], 'triés');
+	assert.deepEqual(db.societyAgents('s2'), [], 'les sociétés ne partagent rien');
+
+	// The UI sends the set it wants, so saving replaces rather than merges.
+	db.setSocietyAgents('s1', ['archi']);
+	assert.deepEqual(db.societyAgents('s1'), ['archi']);
+
+	// The library stays global: removing a society drops only its selection.
+	db.removeSociety('s1');
+	assert.deepEqual(db.societyAgents('s1'), []);
+	db.close();
+});
+
+test('the same template can serve several societies', () => {
+	const db = openDb(path.join(scratch(), 'v.db'));
+	db.addSociety({ id: 's1', name: 'a', repoPath: 'C:/work/a', defaultBranch: 'main' });
+	db.addSociety({ id: 's2', name: 'b', repoPath: 'C:/work/b', defaultBranch: 'main' });
+	db.setSocietyAgents('s1', ['partage']);
+	db.setSocietyAgents('s2', ['partage']);
+	assert.deepEqual(db.societyAgents('s1'), ['partage']);
+	assert.deepEqual(db.societyAgents('s2'), ['partage']);
+	db.close();
+});
+
+test('the world carries each society’s selection, so the hire form can be short', () => {
+	const db = openDb(path.join(scratch(), 'v.db'));
+	db.addSociety({ id: 's1', name: 'demo', repoPath: 'C:/work/demo', defaultBranch: 'main' });
+	db.setSocietyAgents('s1', ['relecteur']);
+	const w = buildWorld({ db });
+	assert.deepEqual(w.societies[0].agents, ['relecteur']);
+	db.close();
+});
+
 test('a duplicate repo path is rejected', () => {
 	const db = openDb(path.join(scratch(), 'v.db'));
 	db.addSociety({ id: 's1', name: 'a', repoPath: 'C:/work/x', defaultBranch: 'main' });

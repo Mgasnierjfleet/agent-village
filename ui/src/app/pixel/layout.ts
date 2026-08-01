@@ -210,6 +210,20 @@ export function layout(societies: Society[]): MapLayout {
  * Later entries win, matching draw order: a character drawn on top of another
  * is the one the click belongs to.
  */
+export function officeAt(map: MapLayout, point: { x: number; y: number }): Office | null {
+  for (const office of map.offices) {
+    if (
+      point.x >= office.x &&
+      point.x <= office.x + office.w &&
+      point.y >= office.y &&
+      point.y <= office.y + office.h
+    ) {
+      return office;
+    }
+  }
+  return null;
+}
+
 export function agentAt(
   map: MapLayout,
   point: { x: number; y: number },

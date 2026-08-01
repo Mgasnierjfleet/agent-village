@@ -27,7 +27,15 @@ import {
 } from '@angular/core';
 import type { Manager, Society } from './protocol';
 import { type Camera, centreOn, clamp, edgePush, step } from './pixel/camera';
-import { type AgentSpot, type MapLayout, type Office, agentAt, hash, layout } from './pixel/layout';
+import {
+  type AgentSpot,
+  type MapLayout,
+  type Office,
+  agentAt,
+  hash,
+  layout,
+  officeAt,
+} from './pixel/layout';
 import { TILE, type SpriteSet, buildSprites } from './pixel/sprites';
 
 /** World pixels per screen pixel. Pixel art wants an integer. */
@@ -61,6 +69,7 @@ const SCALE = 3;
 export class VillageCanvasComponent implements AfterViewInit, OnDestroy {
   readonly societies = input.required<Society[]>();
   readonly managerClick = output<Manager>();
+  readonly societyClick = output<Society>();
 
   private readonly canvasRef = viewChild.required<ElementRef<HTMLCanvasElement>>('cv');
   private readonly host = inject(ElementRef<HTMLElement>);
@@ -159,13 +168,21 @@ export class VillageCanvasComponent implements AfterViewInit, OnDestroy {
 
     const world = { x: this.cam.x + e.offsetX / SCALE, y: this.cam.y + e.offsetY / SCALE };
     const hit = agentAt(this.map(), world);
-    if (!hit) return;
 
-    // A subagent has no terminal of its own; clicking one opens its manager's.
-    const manager = this.societies()
-      .flatMap((s) => s.managers)
-      .find((m) => m.id === hit.managerId);
-    if (manager) this.managerClick.emit(manager);
+    if (hit) {
+      // A subagent has no terminal of its own; clicking one opens its manager's.
+      const manager = this.societies()
+        .flatMap((s) => s.managers)
+        .find((m) => m.id === hit.managerId);
+      if (manager) this.managerClick.emit(manager);
+      return;
+    }
+
+    // Clicking the room rather than someone in it: that is the society itself.
+    const office = officeAt(this.map(), world);
+    if (!office) return;
+    const society = this.societies().find((s) => s.id === office.id);
+    if (society) this.societyClick.emit(society);
   }
 
   onLeave(): void {

@@ -87,6 +87,9 @@ export function buildWorld({
 				origin: s.origin,
 				defaultBranch: s.defaultBranch,
 				managed: true,
+				// The templates this society hires with, so the hire form offers a
+				// short list rather than the whole library.
+				agents: db.societyAgents(s.id),
 				managers,
 			});
 		}

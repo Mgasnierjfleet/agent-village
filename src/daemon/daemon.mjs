@@ -286,6 +286,11 @@ async function handleMessage(msg, { db, root, ptys, pool, reaper, onStopRequest 
 			}
 			case 'society:remove':
 				return removeSociety(db, msg.id);
+			case 'society:setAgents': {
+				if (!societyOf(msg.societyId)) return { ok: false, error: 'société inconnue' };
+				db.setSocietyAgents(msg.societyId, msg.names ?? []);
+				return { ok: true, names: db.societyAgents(msg.societyId) };
+			}
 
 			case 'manager:hire':
 				return await hire({

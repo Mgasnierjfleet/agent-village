@@ -19,6 +19,7 @@ import { NotifyService } from './notify.service';
 import type { AddSocietyReply, AgentListReply, Manager, Society } from './protocol';
 import { SocietyComponent } from './society';
 import { TerminalComponent } from './terminal';
+import { SocietyPanelComponent } from './society-panel';
 import { VillageCanvasComponent } from './village-canvas';
 import { VillageService } from './village.service';
 
@@ -27,7 +28,13 @@ type NoticeKind = 'ok' | 'err' | 'busy' | '';
 @Component({
   selector: 'app-root',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [AgentsViewComponent, SocietyComponent, TerminalComponent, VillageCanvasComponent],
+  imports: [
+    AgentsViewComponent,
+    SocietyComponent,
+    SocietyPanelComponent,
+    TerminalComponent,
+    VillageCanvasComponent,
+  ],
   template: `
     <header id="bar">
       <h1>Agent&nbsp;Village</h1>
@@ -79,7 +86,19 @@ type NoticeKind = 'ok' | 'err' | 'busy' | '';
         <app-agents-view />
       } @else if (view() === 'village' && !broken()) {
         <!-- The map replaces the cards; the list view keeps the dense read. -->
-        <app-village-canvas [societies]="societies()" (managerClick)="onManagerClick($event)" />
+        <app-village-canvas
+          [societies]="societies()"
+          (managerClick)="onManagerClick($event)"
+          (societyClick)="selected.set($event.id)"
+        />
+        @if (selectedSociety(); as s) {
+          <app-society-panel
+            [society]="s"
+            (close)="selected.set(null)"
+            (remove)="removeSociety(s); selected.set(null)"
+            (hire)="hireManager(s, $event)"
+          />
+        }
       } @else {
         <main id="village">
       @if (link() === 'no-daemon') {
@@ -123,7 +142,7 @@ npm start</pre>
         @for (s of societies(); track s.id) {
           <app-society
             [society]="s"
-            [agents]="agentNames()"
+            [agents]="s.agents ?? agentNames()"
             (remove)="removeSociety(s)"
             (hire)="hireManager(s, $event)"
             (managerClick)="onManagerClick($event)"
@@ -153,6 +172,12 @@ export class App {
   readonly noticeKind = signal<NoticeKind>('');
 
   readonly societies = computed<Society[]>(() => this.village.world().societies);
+
+  /** Kept as an id, not an object: the world is replaced every tick. */
+  readonly selected = signal<string | null>(null);
+  readonly selectedSociety = computed(
+    () => this.societies().find((s) => s.id === this.selected()) ?? null,
+  );
   readonly link = this.village.link;
   readonly refused = computed(() => this.village.link() === 'refused');
   /** Any state where the page cannot act, so the controls go dead. */
