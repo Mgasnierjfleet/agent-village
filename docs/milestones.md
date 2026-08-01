@@ -239,6 +239,10 @@ Vue de dessus façon Pokémon, sur `<canvas>`, avec déplacement à la Age of Em
 
 **Correspondance : une société est un bureau, et tous ceux qui travaillent sur ce dépôt sont dedans.** Un worktree est un **poste** étiqueté de sa branche, le manager s'y tient, ses sous-agents aux petits bureaux à côté. La pièce grandit avec le nombre de postes. Le mouvement porte l'état comme avant — marche pour `working`, respiration pour `thinking`, saut avec bulle `!` pour `blocked`, estompé pour `idle`/`done`/`orphan`.
 
+**Le texte se dessine en coordonnées écran, pas dans le monde.** C'était la cause du rendu illisible : les libellés étaient tracés à l'intérieur de la transformation d'échelle, donc une police de 6 px était rendue à 6 px puis multipliée par trois — une bavure grise, pas des lettres. Réinitialiser la transformation et placer le texte à la main coûte deux multiplications et donne de vrais caractères nets. Le nom de société passe sur une **pancarte** plantée devant le bureau, au lieu de flotter sur un rectangle translucide.
+
+**Les agents au repos sont assombris, pas rendus transparents.** Une faible opacité laissait voir le plancher au travers et se lisait comme un défaut de rendu ; une variante cuite plus sombre et désaturée se lit comme « endormi », ce qui est le sens voulu. Les personnages ont aussi été redessinés en 14×18 avec cheveux, côté éclairé et côté ombré, mains et chaussures — la version précédente était une tache dès qu'on s'éloignait.
+
 Deux tests portent cette sémantique : **rien ne sort des murs** (un poste hors de la pièce mettrait un agent sur l'herbe, exactement ce que la pièce affirme impossible) et **deux bureaux ne se chevauchent jamais**.
 
 **Bibliothèque de jeu : écartée, après recherche.** Phaser 4 est le plus complet mais pèse ~1 Mo pour de la physique, de l'audio et des scènes inutilisées ici, et veut posséder la boucle de rendu. PixiJS n'a ni caméra ni tilemap — il faudrait réécrire ce qui existe. Le renderer maison fait ~200 lignes testées, sans dépendance. Le vrai gain d'une bibliothèque serait l'édition de cartes (LDtk/Tiled) et les assets, pas le rendu.

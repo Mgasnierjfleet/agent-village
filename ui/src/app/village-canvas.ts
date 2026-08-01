@@ -253,6 +253,26 @@ export class VillageCanvasComponent implements AfterViewInit, OnDestroy {
     for (const office of map.offices) {
       this.room(ctx, sp, office);
     }
+
+    /*
+     * All text last, and outside the world transform, so nothing drawn later
+     * covers a label and every label is sharp.
+     */
+    for (const office of map.offices) {
+      this.text(
+        { x: office.x + office.w / 2, y: office.y + office.h - TILE * 0.55 },
+        office.name,
+        { size: 13, color: office.blocked ? '#8a4a08' : '#2a2118', plate: undefined },
+      );
+      for (const desk of office.desks) {
+        this.text({ x: desk.x + TILE, y: desk.y - 4 }, shortBranch(desk.branch), {
+          size: 11,
+          weight: '500',
+          color: '#cfe0ff',
+          plate: 'rgba(10,14,22,0.72)',
+        });
+      }
+    }
   }
 
   /** One office: floor, walls, desks, then the people at them. */
@@ -284,16 +304,8 @@ export class VillageCanvasComponent implements AfterViewInit, OnDestroy {
       ctx.drawImage(sp.wallSide, office.x + tx * TILE, office.y + (rows - 1) * TILE);
     }
 
-    // The board carries the society's name, hung on the back wall.
+    // A blank whiteboard: decoration, not a label. The name goes on the sign.
     ctx.drawImage(sp.board, office.x + TILE, office.y + 2);
-    this.label(
-      ctx,
-      office.name,
-      office.x + TILE + 3,
-      office.y + 12,
-      office.blocked ? '#f5a524' : '#1a1f2a',
-      6,
-    );
 
     // A plant in each lower corner: a room with nothing in it reads as unbuilt.
     ctx.drawImage(sp.plant, office.x + TILE, office.y + office.h - TILE * 2.2);
@@ -301,7 +313,6 @@ export class VillageCanvasComponent implements AfterViewInit, OnDestroy {
 
     for (const desk of office.desks) {
       ctx.drawImage(sp.desk, Math.round(desk.x), Math.round(desk.y));
-      this.label(ctx, shortBranch(desk.branch), Math.round(desk.x), Math.round(desk.y) - 2, '#9fb0c8', 5);
       for (const seat of desk.side) {
         ctx.drawImage(sp.deskSmall, Math.round(seat.x), Math.round(seat.y));
       }
@@ -310,10 +321,19 @@ export class VillageCanvasComponent implements AfterViewInit, OnDestroy {
     for (const a of office.agents) {
       this.character(ctx, sp, a);
     }
+
+    // The signpost stands in front of the office, below the wall.
+    ctx.drawImage(sp.sign, office.x + office.w / 2 - 15, office.y + office.h - TILE);
   }
 
   private character(ctx: CanvasRenderingContext2D, sp: SpriteSet, a: AgentSpot): void {
-    const [f0, f1] = sp.charFor(a.color);
+    /*
+     * Finished agents are drawn dim, not translucent. Low alpha let the floor
+     * show through and read as a rendering fault; a darker, greyer bake reads
+     * as asleep, which is what it means.
+     */
+    const resting = a.state === 'idle' || a.state === 'done' || a.state === 'orphan';
+    const [f0, f1] = sp.charFor(a.color, resting);
 
     /*
      * Movement carries the state, exactly as the old SVG did: you should be
@@ -341,35 +361,48 @@ export class VillageCanvasComponent implements AfterViewInit, OnDestroy {
     ctx.ellipse(x + w / 2, a.y + h - 1, w / 2.6, 2, 0, 0, Math.PI * 2);
     ctx.fill();
 
-    const faded = a.state === 'idle' || a.state === 'done' || a.state === 'orphan';
-    ctx.globalAlpha = faded ? 0.45 : 1;
     ctx.drawImage(sprite, x, y, w, h);
-    ctx.globalAlpha = 1;
 
     if (a.blocked || a.state === 'blocked') {
       ctx.drawImage(sp.bubble, x + w - 4, y - 12);
     }
-    if (a.state === 'orphan') {
-      this.label(ctx, '⟳', x + w / 2 - 2, y - 3, '#f5a524', 6);
-    }
   }
 
-  /** Tiny bitmap-ish text. Canvas text at 3× would be the only blurry thing. */
-  private label(
-    ctx: CanvasRenderingContext2D,
-    text: string,
-    x: number,
-    y: number,
-    color: string,
-    size = 6,
+  /**
+   * Text, drawn in SCREEN space.
+   *
+   * This was the whole legibility problem: labels were drawn inside the scaled
+   * world transform, so a 6px font was rendered at 6px and then multiplied by
+   * three — a grey smear, not type. Resetting the transform and placing the
+   * text by hand costs two multiplications and gives real, sharp letters.
+   */
+  private text(
+    world: { x: number; y: number },
+    label: string,
+    opts: { size?: number; color?: string; weight?: string; centre?: boolean; plate?: string } = {},
   ): void {
-    ctx.font = `${size}px monospace`;
-    ctx.textBaseline = 'bottom';
-    ctx.fillStyle = 'rgba(10,14,22,0.75)';
-    const w = ctx.measureText(text).width;
-    ctx.fillRect(x - 1, y - size, w + 2, size + 2);
+    const ctx = this.ctx;
+    if (!ctx) return;
+    const { size = 12, color = '#e6eaf2', weight = '600', centre = true, plate } = opts;
+
+    const sx = Math.round((world.x - this.cam.x) * SCALE);
+    const sy = Math.round((world.y - this.cam.y) * SCALE);
+
+    ctx.save();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.font = `${weight} ${size}px ui-sans-serif, system-ui, "Segoe UI", sans-serif`;
+    ctx.textBaseline = 'middle';
+    ctx.textAlign = centre ? 'center' : 'left';
+
+    if (plate) {
+      const w = ctx.measureText(label).width;
+      const px = centre ? sx - w / 2 : sx;
+      ctx.fillStyle = plate;
+      ctx.fillRect(px - 5, sy - size * 0.72, w + 10, size * 1.45);
+    }
     ctx.fillStyle = color;
-    ctx.fillText(text, x, y + 1);
+    ctx.fillText(label, sx, sy);
+    ctx.restore();
   }
 }
 

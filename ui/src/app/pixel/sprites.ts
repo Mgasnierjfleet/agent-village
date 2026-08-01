@@ -13,6 +13,28 @@
 
 export const TILE = 16;
 
+/** Lighten a hex colour towards white, for the lit side of a shirt. */
+function lighten(hex: string, amount = 0.35): string {
+  const m = /^#?([0-9a-f]{6})$/i.exec(hex.trim());
+  if (!m) return hex;
+  const n = parseInt(m[1], 16);
+  const mix = (c: number) => Math.round(c + (255 - c) * amount);
+  return `rgb(${mix((n >> 16) & 255)},${mix((n >> 8) & 255)},${mix(n & 255)})`;
+}
+
+/** Darken and desaturate, for an agent that is finished or asleep. */
+function dim(hex: string): string {
+  const m = /^#?([0-9a-f]{6})$/i.exec(hex.trim());
+  if (!m) return hex;
+  const n = parseInt(m[1], 16);
+  const r = (n >> 16) & 255;
+  const g = (n >> 8) & 255;
+  const b = n & 255;
+  const grey = (r + g + b) / 3;
+  const mix = (c: number) => Math.round((c * 0.35 + grey * 0.65) * 0.62);
+  return `rgb(${mix(r)},${mix(g)},${mix(b)})`;
+}
+
 /** `.` is transparent; every other key is a colour. */
 const PALETTE: Record<string, string> = {
   '.': 'transparent',
@@ -50,8 +72,15 @@ const PALETTE: Record<string, string> = {
 
 export type Sprite = HTMLCanvasElement;
 
-/** Bake rows of characters into a canvas, one pixel per character. */
-export function bake(rows: string[], tint?: string): Sprite {
+/**
+ * Bake rows of characters into a canvas, one pixel per character.
+ *
+ * `c` and `C` are the tint slots — the agent's colour and its lit side — so
+ * one definition serves every colour. `faded` bakes the whole sprite darker
+ * and greyer rather than drawing it at low alpha: a translucent character
+ * looks like a rendering fault, a dim one looks asleep.
+ */
+export function bake(rows: string[], tint?: string, faded = false): Sprite {
   const h = rows.length;
   const w = rows[0]?.length ?? 0;
   const c = document.createElement('canvas');
@@ -60,12 +89,15 @@ export function bake(rows: string[], tint?: string): Sprite {
   const ctx = c.getContext('2d');
   if (!ctx) return c;
 
+  const base = tint ?? '#5b9dff';
   for (let y = 0; y < h; y++) {
     for (let x = 0; x < w; x++) {
       const key = rows[y][x];
       if (key === '.' || key === undefined) continue;
-      // `c` is the tintable slot: one sprite, one colour per agent.
-      ctx.fillStyle = key === 'c' ? (tint ?? '#5b9dff') : (PALETTE[key] ?? 'transparent');
+      let colour =
+        key === 'c' ? base : key === 'C' ? lighten(base) : (PALETTE[key] ?? 'transparent');
+      if (faded && colour !== 'transparent') colour = dim(colour);
+      ctx.fillStyle = colour;
       ctx.fillRect(x, y, 1, 1);
     }
   }
@@ -417,45 +449,78 @@ const TREE = [
 /**
  * The character, two frames.
  *
- * `c` is the tint slot, so one definition serves every agent colour — the same
- * trick the old SVG used with a CSS custom property.
+ * Bigger and more defined than the first pass, which read as a smudge at any
+ * distance: hair above the face, a lit and a shaded side on the shirt, hands
+ * and shoes picked out. `c` is the tint slot and `C` its highlight, so one
+ * definition serves every agent colour — the trick the old SVG did with a CSS
+ * custom property.
  */
 const CHAR_A = [
-  '....kkkk....',
-  '...kooook...',
-  '..koooooook.',
-  '..kokookook.',
-  '..koooooook.',
-  '..kooxxxook.',
-  '...koooook..',
-  '..kkcccckk..',
-  '.kcccccccck.',
-  '.kcccccccck.',
-  '.kOkcccckOk.',
-  '..kkcccckk..',
-  '...kcccck...',
-  '...kk..kk...',
-  '...kb..bk...',
-  '..kkk..kkk..',
+  '.....kkkk.....',
+  '....khhhhk....',
+  '...khhhhhhk...',
+  '...koooooook..',
+  '...koxooxook..',
+  '...koooooook..',
+  '...kooxxxook..',
+  '....koooook...',
+  '...kkCccckk...',
+  '..kOkCccckOk..',
+  '..kOkCccckOk..',
+  '...kCcccccck..',
+  '...kCcccccck..',
+  '....kccccck...',
+  '....kk..kk....',
+  '....kb..bk....',
+  '...kkbk.kbkk..',
+  '...kkkk.kkkk..',
 ];
 
 const CHAR_B = [
-  '............',
-  '....kkkk....',
-  '...kooook...',
-  '..koooooook.',
-  '..kokookook.',
-  '..koooooook.',
-  '..koooxxook.',
-  '...koooook..',
-  '..kkcccckk..',
-  '.kcccccccck.',
-  '.kcccccccck.',
-  '.kOkcccckOk.',
-  '..kkcccckk..',
-  '...kcccck...',
-  '..kkk..kkk..',
-  '..kb....bk..',
+  '..............',
+  '.....kkkk.....',
+  '....khhhhk....',
+  '...khhhhhhk...',
+  '...koooooook..',
+  '...koxooxook..',
+  '...koooooook..',
+  '...kooxxxook..',
+  '....koooook...',
+  '..kkkCccckkk..',
+  '..kOkCccckOk..',
+  '...kCcccccck..',
+  '...kCcccccck..',
+  '....kccccck...',
+  '...kk....kk...',
+  '...kb....bk...',
+  '..kkbk..kbkk..',
+  '..kkkk..kkkk..',
+];
+
+/**
+ * A signpost, so a society's name hangs on something instead of floating.
+ *
+ * The board is left blank: the name is drawn over it in screen space, because
+ * text baked at world scale and then multiplied by three is the blurry grey
+ * smear this replaces.
+ */
+const SIGN = [
+  '..............................',
+  '.kkkkkkkkkkkkkkkkkkkkkkkkkkkk.',
+  'kSSSSSSSSSSSSSSSSSSSSSSSSSSSSk',
+  'kSssssssssssssssssssssssssssSk',
+  'kSssssssssssssssssssssssssssSk',
+  'kSssssssssssssssssssssssssssSk',
+  'kSssssssssssssssssssssssssssSk',
+  'kSssssssssssssssssssssssssssSk',
+  'kSssssssssssssssssssssssssssSk',
+  'kSSSSSSSSSSSSSSSSSSSSSSSSSSSSk',
+  '.kkkkkkkkkkkkkkkkkkkkkkkkkkkk.',
+  '..........kbbbbk..............',
+  '..........kbBBbk..............',
+  '..........kbBBbk..............',
+  '..........kbBBbk..............',
+  '.........kkbbbbkk.............',
 ];
 
 /** The `!` a blocked agent holds up. */
@@ -490,8 +555,9 @@ export interface SpriteSet {
   deskSmall: Sprite;
   plant: Sprite;
   board: Sprite;
+  sign: Sprite;
   /** Two walk frames per agent colour, baked lazily and cached. */
-  charFor(color: string): [Sprite, Sprite];
+  charFor(color: string, faded?: boolean): [Sprite, Sprite];
 }
 
 export function buildSprites(): SpriteSet {
@@ -512,11 +578,13 @@ export function buildSprites(): SpriteSet {
     deskSmall: bake(DESK_S),
     plant: bake(PLANT),
     board: bake(BOARD),
-    charFor(color) {
-      let pair = cache.get(color);
+    sign: bake(SIGN),
+    charFor(color, faded = false) {
+      const key = `${color}${faded ? ':dim' : ''}`;
+      let pair = cache.get(key);
       if (!pair) {
-        pair = [bake(CHAR_A, color), bake(CHAR_B, color)];
-        cache.set(color, pair);
+        pair = [bake(CHAR_A, color, faded), bake(CHAR_B, color, faded)];
+        cache.set(key, pair);
       }
       return pair;
     },
