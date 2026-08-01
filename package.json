@@ -12,16 +12,16 @@
     "dev": "node --watch server.mjs",
     "test": "node --test tests/transcripts.test.mjs tests/daemon.test.mjs tests/societies.test.mjs tests/worktree.test.mjs tests/hiring.test.mjs",
     "fixtures": "node tools/make-fixtures.mjs",
-    "vendor": "node -e \"const f=require(\"fs\");f.mkdirSync(\"public/vendor\",{recursive:true});for(const [s,d] of [[\"node_modules/@xterm/xterm/lib/xterm.mjs\",\"public/vendor/xterm.mjs\"],[\"node_modules/@xterm/xterm/css/xterm.css\",\"public/vendor/xterm.css\"],[\"node_modules/@xterm/addon-fit/lib/addon-fit.mjs\",\"public/vendor/addon-fit.mjs\"]])f.copyFileSync(s,d)\"",
     "test:pty": "node tools/run-pty-tests.mjs",
-    "test:all": "npm test && npm run test:pty"
+    "test:all": "npm test && npm run test:pty",
+    "install:ui": "npm --prefix ui install",
+    "build:ui": "npm --prefix ui run build",
+    "watch:ui": "npm --prefix ui run watch"
   },
   "engines": {
     "node": ">=18"
   },
   "dependencies": {
-    "@lydell/node-pty": "^1.2.0-beta.14",
-    "@xterm/addon-fit": "^0.11.0",
-    "@xterm/xterm": "^6.0.0"
+    "@lydell/node-pty": "^1.2.0-beta.14"
   }
 }

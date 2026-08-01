@@ -495,3 +495,17 @@ form.hire button:disabled { opacity: 0.55; cursor: default; }
 @media (prefers-reduced-motion: reduce) {
 	.rig, .arm, .bubble, .zzz { animation: none !important; }
 }
+
+/* ------------------------------------------------------------ Angular host
+ *
+ * The shell used to be <body> itself; it is now inside <app-root>, which is
+ * inline by default. Without this the sticky header has no block container to
+ * stick to and the whole layout collapses to content width.
+ */
+app-root {
+	display: block;
+	min-height: 100vh;
+}
+
+/* xterm owns the inside of .term-host; this only sizes the box it lives in. */
+.term-host .xterm { height: 100%; }

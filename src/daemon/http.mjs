@@ -14,7 +14,19 @@ import { fileURLToPath } from 'node:url';
 import { admit } from './security.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-const PUBLIC = path.resolve(HERE, '..', '..', 'public');
+
+/**
+ * The frontend is an Angular build, so what gets served is compiler output,
+ * not source. The zero-build property the `public/` directory used to give is
+ * gone — that is the price of the framework, recorded in RFC §4.
+ */
+const PUBLIC = path.resolve(HERE, '..', '..', 'ui', 'dist', 'agent-village-ui', 'browser');
+const INDEX = path.join(PUBLIC, 'index.html');
+
+/** A missing build is a build step nobody ran, so say exactly that. */
+export function frontendBuilt() {
+	return fs.existsSync(INDEX);
+}
 
 const MIME = {
 	'.html': 'text/html; charset=utf-8',
@@ -40,7 +52,7 @@ export function createServer({ port, token, onMessage, getWorld, getBacklog }) {
 		if (req.method === 'GET' && !p.startsWith('/api/')) {
 			const refusal = admit(req, { port, token, requireToken: false, requireOrigin: false });
 			if (refusal) return send(res, refusal.status, refusal.message);
-			return serveStatic(p, res);
+			return serveStatic(p, req, res);
 		}
 
 		const refusal = admit(req, { port, token });
@@ -123,15 +135,51 @@ function openStream(req, res, clients, getWorld, getBacklog) {
 	});
 }
 
-function serveStatic(pathname, res) {
+function serveStatic(pathname, req, res) {
+	if (!frontendBuilt()) {
+		return send(
+			res,
+			503,
+			"Le frontend n'est pas construit.\n\n" +
+				'  npm run build:ui\n\n' +
+				"puis recharge la page. Le daemon tourne, c'est seulement l'interface qui manque.\n",
+		);
+	}
+
 	const rel = pathname === '/' ? 'index.html' : pathname.replace(/^\/+/, '');
 	const file = path.resolve(PUBLIC, rel);
 	// Containment: a resolved path outside PUBLIC is a traversal attempt.
 	if (file !== PUBLIC && !file.startsWith(PUBLIC + path.sep)) return send(res, 403, 'forbidden');
+
 	fs.readFile(file, (err, buf) => {
-		if (err) return send(res, 404, 'not found');
+		/*
+		 * A missing file is a client-side route only if it looks like one: no
+		 * extension, and a browser asking for HTML. Falling back on everything
+		 * would answer 200 with the shell for `/package.json` — the containment
+		 * check above still holds, so nothing leaks, but claiming to have served
+		 * a file that does not exist hides real 404s and broke the traversal
+		 * test that says so.
+		 */
+		if (err) {
+			const navigation =
+				!path.extname(rel) && String(req.headers.accept ?? '').includes('text/html');
+			return navigation ? serveIndex(res) : send(res, 404, 'not found');
+		}
 		res.writeHead(200, {
 			'Content-Type': MIME[path.extname(file).toLowerCase()] ?? 'application/octet-stream',
+			// No caching: a stale bundle after a rebuild looks like the new code
+			// silently not working, which costs far more than the bytes saved.
+			'Cache-Control': 'no-store',
+		});
+		res.end(buf);
+	});
+}
+
+function serveIndex(res) {
+	fs.readFile(INDEX, (err, buf) => {
+		if (err) return send(res, 404, 'not found');
+		res.writeHead(200, {
+			'Content-Type': MIME['.html'],
 			'Cache-Control': 'no-store',
 		});
 		res.end(buf);

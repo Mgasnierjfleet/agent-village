@@ -9,7 +9,7 @@ Dix jalons. M0 est bloquant : ses mesures peuvent invalider des choix de §3.5 e
 
 **Definition of done, valable pour chaque jalon :**
 1. `node --test` passe.
-2. Aucune dépendance ajoutée hors du jeu validé (`@lydell/node-pty`, `xterm.js`, `node:sqlite`). Toute nouvelle dépendance est une décision à consigner au RFC §4.
+2. Aucune dépendance ajoutée hors du jeu validé (`@lydell/node-pty`, `node:sqlite` côté daemon ; Angular et `xterm.js` côté `ui/`). Toute nouvelle dépendance est une décision à consigner au RFC §4.
 3. Le daemon démarre et s'arrête proprement, sans processus ni verrou orphelin — dès M2.
 4. Aucune erreur en console du navigateur — dès M3.
 
@@ -34,7 +34,19 @@ Taille relative : **S** = quelques fichiers, mécanique · **M** = logique nouve
 | M8 — Blocages et notifications | ✅ clos | couvert par M1/M6 |
 | M9 — Fin de mission et résilience | ✅ clos | vérifié en conditions réelles |
 
-**133 tests verts** (121 dans `npm test`, 12 dans `npm run test:pty` — la suite PTY est séparée parce que node-pty laisse des handles ouverts sous Windows et empêchait le processus de se terminer). La garde `MAX_PATH` a été avancée de M5 à M4, parce que `roots.mjs` devait exister pour décider où cloner : le daemon refuse désormais de démarrer si la racine ne laisse pas assez de marge.
+**138 tests verts** — 121 dans `npm test`, 12 dans `npm run test:pty`, 5 dans `npm --prefix ui test`. La suite PTY est séparée parce que node-pty laisse des handles ouverts sous Windows et empêchait le processus de se terminer.
+
+La garde `MAX_PATH` a été avancée de M5 à M4, parce que `roots.mjs` devait exister pour décider où cloner : le daemon refuse désormais de démarrer si la racine ne laisse pas assez de marge.
+
+### Le frontend passe à Angular — 2026-07-31
+
+Décision du propriétaire du projet, consignée au [RFC §4](./rfc.md#4-alternatives-écartées). `public/` disparaît au profit d'une application Angular 21 en TypeScript dans `ui/`, servie depuis `ui/dist/`.
+
+Ce qui change pour la construction : **il faut `npm run build:ui`** avant que la page existe. Le daemon répond 503 avec la commande exacte, et `server.mjs` prévient au démarrage — une page blanche muette serait le pire des échecs.
+
+Ce qui ne change pas : aucun CDN, transport SSE + POST inchangé, daemon toujours en `.mjs` avec **une seule dépendance de production** (`@lydell/node-pty`). Angular et xterm sont confinés à `ui/`, avec leur propre `package.json` : la frontière est réelle, pas déclarative.
+
+**Le gain qui justifie l'opération.** L'invariant d'animation — les nœuds DOM doivent survivre au tick, sinon les personnages saccadent une fois par seconde — reposait sur la discipline : trois `Map` par id et un `if (textContent !== next)` avant chaque écriture. Il est maintenant garanti par `@for (… ; track id)` **et vérifié automatiquement** : `village.spec.ts` compare l'identité des nœuds SVG à travers trois ticks portant un graphe d'objets entièrement neuf. Le critère d'acceptation M3 cesse d'être une inspection visuelle.
 
 ---
 

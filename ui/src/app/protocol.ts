@@ -1,0 +1,168 @@
+/**
+ * The wire contract, transcribed from `src/model/world.mjs`.
+ *
+ * The daemon stays in plain `.mjs`: this file is the frontend's reading of the
+ * projection it receives, not a shared source of truth. Nothing here is
+ * enforced at runtime — if `world.mjs` changes shape, this must follow.
+ */
+
+/**
+ * `orphan` is deliberately distinct from `idle`: idle means nothing to do,
+ * orphan means there is something to do about it. It carries a wake affordance.
+ */
+export type AgentState =
+  | 'working'
+  | 'thinking'
+  | 'idle'
+  | 'blocked'
+  | 'done'
+  | 'preparing'
+  | 'orphan'
+  | 'crashed';
+
+export type BlockerKind = 'question' | 'permission';
+
+/**
+ * Why an agent is waiting. `hash` is what makes one blocker one notification:
+ * alerts fire on hash transition, never per tick (RFC §3.11).
+ */
+export interface Blocker {
+  kind: BlockerKind;
+  label: string;
+  hash: string;
+}
+
+/** A subagent. Derived entirely from transcripts, never persisted. */
+export interface Subagent {
+  id: string;
+  name: string;
+  description: string;
+  agentType: string;
+  model: string;
+  color: string;
+  state: AgentState;
+  action: string | null;
+  ageMs: number;
+  blocker: Blocker | null;
+}
+
+export interface Manager {
+  id: string;
+  sessionId: string;
+  title: string | null;
+  mission: string | null;
+  branch: string | null;
+  worktreePath: string | null;
+  model: string | null;
+  state: AgentState;
+  action: string | null;
+  ageMs: number;
+  blocker: Blocker | null;
+  color: string;
+  /** False for sessions started outside the app: readable, not driveable. */
+  driveable: boolean;
+  subagents: Subagent[];
+}
+
+export interface Society {
+  id: string;
+  name: string;
+  repoPath: string | null;
+  origin: string | null;
+  defaultBranch: string | null;
+  /** False for the read-only buckets that group external sessions. */
+  managed: boolean;
+  managers: Manager[];
+}
+
+export interface Counts {
+  total: number;
+  working: number;
+  blocked: number;
+  idle: number;
+  done: number;
+  thinking: number;
+  preparing: number;
+  orphan: number;
+}
+
+export interface World {
+  now: number;
+  societies: Society[];
+  counts: Counts;
+}
+
+/** What the character component renders — a manager or a subagent alike. */
+export interface Renderable {
+  id: string;
+  name: string;
+  state: AgentState;
+  action: string | null;
+  color: string;
+  blocker: Blocker | null;
+  agentType?: string;
+  model?: string | null;
+  description?: string;
+}
+
+// ------------------------------------------------------------------ messages
+
+export type OutboundMessage =
+  | { type: 'ping' }
+  | { type: 'society:list' }
+  | { type: 'society:add'; target: string }
+  | { type: 'society:remove'; id: string }
+  | { type: 'manager:hire'; societyId: string; mission: string }
+  | { type: 'manager:stop'; managerId: string }
+  | { type: 'manager:wake'; managerId: string }
+  | { type: 'manager:summary'; managerId: string }
+  | { type: 'manager:dismiss'; managerId: string; force?: boolean }
+  | { type: 'pty:input'; managerId: string; data: string }
+  | { type: 'pty:resize'; managerId: string; cols: number; rows: number }
+  | { type: 'pty:attach'; managerId: string };
+
+/** Every reply carries `ok`; the rest depends on the message. */
+export interface Reply {
+  ok: boolean;
+  error?: string;
+  [key: string]: unknown;
+}
+
+export interface SummaryReply extends Reply {
+  branch?: string;
+  commits?: string[];
+  stat?: string;
+  dirty?: boolean;
+  dirtyCount?: number;
+}
+
+export interface DismissReply extends Reply {
+  needsConfirm?: boolean;
+  reason?: 'dirty' | 'unmerged';
+  count?: number;
+}
+
+export interface AttachReply extends Reply {
+  buffer?: string;
+  live?: boolean;
+}
+
+export interface AddSocietyReply extends Reply {
+  name?: string;
+  cloned?: boolean;
+}
+
+/** A blocker worth telling the user about, pushed on the `alert` event. */
+export interface AlertEvent {
+  society: string;
+  agent: string;
+  blocker: Blocker;
+}
+
+/** What piled up while no page was open, replayed once on connect. */
+export type BacklogEvent = AlertEvent[];
+
+export interface PtyEvent {
+  managerId: string;
+  chunk: string;
+}

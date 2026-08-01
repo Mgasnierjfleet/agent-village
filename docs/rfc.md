@@ -405,6 +405,24 @@ Le son est joué par la page, distinct selon `question` ou `permission`.
 | JSON à plat au lieu de `node:sqlite` | `node:sqlite` est intégré, donc à coût de dépendance nul, et évite la réécriture intégrale du fichier à chaque changement d'état. |
 | Reconstruire l'affichage de la conversation dans l'UI | Un second client de rendu à maintenir en phase avec Claude Code. Le terminal fait foi. |
 
+### Amendement — le frontend passe à Angular (2026-07-31)
+
+Le jeu de dépendances validé était `@lydell/node-pty`, `xterm.js`, `node:sqlite`, et le frontend était du DOM écrit à la main, servi tel quel depuis le disque. **Décision prise : le frontend devient une application Angular en TypeScript.** Cette section existe parce que la règle de ce RFC est que toute dépendance ajoutée est une décision consignée, pas un accident.
+
+**Ce que le code à la main faisait déjà.** `app.js` tenait trois `Map` indexées par id, ne reconstruisait jamais le SVG d'un personnage, et testait `if (textContent !== next)` avant chaque écriture. Autrement dit : de la réactivité fine, implémentée à la main, pour une seule raison — reconstruire le DOM redémarre les animations CSS, et un agent au travail saccaderait une fois par seconde au lieu de bouger.
+
+Ce n'était pas un détail d'implémentation mais l'invariant central de l'UI, et il reposait entièrement sur la discipline du développeur. **Il est désormais garanti par `@for (… ; track id)`**, et surtout il est *testé* : `ui/src/app/village.spec.ts` compare l'identité des nœuds SVG à travers trois ticks porteurs d'un graphe d'objets entièrement neuf. Le critère d'acceptation M3 « aucune animation réinitialisée sur trois ticks » cesse d'être une inspection visuelle.
+
+**Ce que ça coûte, et qui n'est pas nul :**
+
+1. **Le zéro-build est perdu.** `public/` était servi tel quel ; il faut maintenant `npm run build:ui` avant que la page existe. Le daemon répond 503 avec la commande à lancer, et `server.mjs` le dit au démarrage, parce qu'une page blanche sans explication est le pire des échecs.
+2. **Quelques centaines de paquets transitifs**, confinés à `ui/`. Le daemon garde exactement une dépendance de production : `@lydell/node-pty`. `xterm.js` a migré vers `ui/`, où il est empaqueté au lieu d'être recopié à la main dans `public/vendor`.
+3. **Deux `package.json`.** C'est ce qui permet au point 2 d'être vrai : la frontière est réelle, pas déclarative.
+
+**Ce qui ne change pas :** aucun CDN — Angular et xterm sont empaquetés depuis `node_modules` et servis par le daemon ; le transport reste SSE + POST ; le daemon reste en `.mjs` et n'a pas été touché, hors le service des fichiers statiques.
+
+**Angular plutôt que Solid ou Svelte.** Pour cet invariant précis, SolidJS était l'ajustement le plus direct — son modèle *est* celui que le code tenait à la main. Angular a été retenu par choix explicite du propriétaire du projet. Le surcoût est réel (runtime plus lourd, plus de cérémonie pour 740 lignes d'UI) et il est assumé ; en contrepartie, la détection de changement est *zoneless* par défaut en Angular 21, donc pilotée par signaux, ce qui rend l'invariant tenable sans lutter contre le framework.
+
 ---
 
 ## 5. Plan de test

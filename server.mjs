@@ -11,6 +11,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { start, stop, status, DEFAULT_PORT } from './src/daemon/daemon.mjs';
+import { frontendBuilt } from './src/daemon/http.mjs';
 import { HOME } from './src/store/db.mjs';
 
 /** Open a URL in the default browser, best effort — never fatal. */
@@ -40,6 +41,13 @@ switch (cmd) {
 		try {
 			const d = await start({ port });
 			process.stdout.write(`agent-village en écoute\n\n  ${d.url}\n\n`);
+			// The daemon works without a frontend build; the browser does not.
+			// Saying so here beats a 503 the user has to go and read.
+			if (!frontendBuilt()) {
+				process.stdout.write(
+					"⚠ interface non construite — lance « npm run build:ui », puis recharge la page.\n\n",
+				);
+			}
 			process.stdout.write('Ctrl+C pour arrêter. Le jeton est dans ~/.agent-village/token\n');
 			// Open the browser ourselves: the token exists to stop other local
 			// processes driving the daemon, but making the user paste 64
