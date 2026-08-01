@@ -8,7 +8,13 @@ import net from 'node:net';
 import { isAllowedHost, isAllowedOrigin, isInside, admit } from '../src/daemon/security.mjs';
 import { openDb } from '../src/store/db.mjs';
 import { createServer } from '../src/daemon/http.mjs';
-import { buildWorld, colorFor, prettyProjectName, worldFingerprint } from '../src/model/world.mjs';
+import {
+	buildWorld,
+	colorFor,
+	prettyProjectName,
+	societyOfWorkspace,
+	worldFingerprint,
+} from '../src/model/world.mjs';
 
 const PORT = 7999;
 const scratch = () => fs.mkdtempSync(path.join(os.tmpdir(), 'av-'));
@@ -164,6 +170,41 @@ test('the fingerprint changes when a state does', () => {
 	const w1 = { now: 1, societies: [{ managers: [{ ageMs: 10, state: 'idle' }] }] };
 	const w2 = { now: 1, societies: [{ managers: [{ ageMs: 10, state: 'working' }] }] };
 	assert.notEqual(worldFingerprint(w1), worldFingerprint(w2));
+});
+
+/*
+ * The village's own plumbing must never come back as a foreign project.
+ *
+ * Claude Code keeps a transcript folder per working directory, and those
+ * outlive the directory. Every pool spare ever created therefore reappeared as
+ * its own read-only society named `spare336`, long after the workspace was
+ * deleted — eight societies on screen, four of them ghosts.
+ */
+test('a workspace path names its society, so a live session attaches to it', () => {
+	const root = path.resolve('C:/av/w');
+	const societies = [{ id: '35a292a348cf', name: 'agent-village' }];
+	assert.equal(
+		societyOfWorkspace(path.join(root, '35a292a3', 'spare9c1'), root, societies)?.name,
+		'agent-village',
+	);
+});
+
+test('a workspace whose society is gone belongs to nobody, and is dropped', () => {
+	const root = path.resolve('C:/av/w');
+	// Exactly the ghosts: the society was removed, the transcript outlived it.
+	assert.equal(societyOfWorkspace(path.join(root, '35a292a3', 'spare336'), root, []), null);
+	assert.equal(
+		societyOfWorkspace(path.join(root, 'deadbeef', 'x'), root, [{ id: '35a292a348cf' }]),
+		null,
+	);
+});
+
+test('a path outside the workspace root never claims a society', () => {
+	const root = path.resolve('C:/av/w');
+	assert.equal(
+		societyOfWorkspace(path.resolve('C:/Users/dev/Projets/demo'), root, [{ id: '35a292a348cf' }]),
+		null,
+	);
 });
 
 test('colours are stable per key', () => {

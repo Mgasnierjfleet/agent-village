@@ -13,7 +13,22 @@
 import path from 'node:path';
 import { listSessions, readAgent, readSubagentMeta } from '../claude/transcripts.mjs';
 import { isInside } from '../daemon/security.mjs';
+import { worktreesRoot } from '../git/roots.mjs';
 import fs from 'node:fs';
+
+/**
+ * Which society owns a workspace, read from the path itself.
+ *
+ * `createWorktree` lays them out as `<root>/<societyId 8>/<managerId 8>` — the
+ * short root being a MAX_PATH constraint, not an aesthetic one — so the first
+ * segment identifies the society without consulting the store.
+ */
+export function societyOfWorkspace(cwd, root, societies) {
+	const rel = path.relative(root, cwd);
+	const segment = rel.split(path.sep)[0];
+	if (!segment || segment === '..') return null;
+	return societies.find((s) => s.id.slice(0, 8) === segment) ?? null;
+}
 
 /** Decode the project folder name back into something readable. */
 export function prettyProjectName(slug, cwd) {
@@ -67,12 +82,22 @@ function readSubagents(dir, now) {
  * `ptyBlocks` maps sessionId → blocker label coming from the terminal stream,
  * which is the only place a permission prompt is observable (RFC §3.5).
  */
+/** Never let resolving the workspace root break a tick; it only filters. */
+function defaultWorkspacesRoot() {
+	try {
+		return worktreesRoot();
+	} catch {
+		return null;
+	}
+}
+
 export function buildWorld({
 	db,
 	now = Date.now(),
 	sinceMs,
 	ptyBlocks = new Map(),
 	livePtys = null,
+	workspacesRoot = defaultWorkspacesRoot(),
 } = {}) {
 	const sessions = listSessions({ sinceMs, now });
 	const managedBySession = new Map();
@@ -147,6 +172,27 @@ export function buildWorld({
 		);
 		if (host) {
 			host.managers.push(manager);
+			continue;
+		}
+
+		/*
+		 * A session that ran inside the village's own workspace root is never a
+		 * foreign project, whatever the store says about it now.
+		 *
+		 * Claude Code keeps a transcript folder per working directory, and those
+		 * outlive the directory itself. So every pool spare the village ever
+		 * created — `C:\av\w\<society>\spare???` — came back as its own read-only
+		 * society named `spare336`, long after the workspace was deleted. Eight
+		 * societies on screen, four of them ghosts of the app's own plumbing.
+		 *
+		 * The path carries the society id, so a workspace whose society still
+		 * exists is attached to it. Anything else is a remnant of a workspace
+		 * that is gone, and is dropped rather than shown.
+		 */
+		const inWorkspaces = workspacesRoot && agent.cwd && isInside(agent.cwd, workspacesRoot);
+		if (inWorkspaces) {
+			const owner = societyOfWorkspace(agent.cwd, workspacesRoot, societies);
+			if (owner) owner.managers.push(manager);
 			continue;
 		}
 

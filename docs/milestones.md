@@ -34,7 +34,9 @@ Taille relative : **S** = quelques fichiers, mécanique · **M** = logique nouve
 | M8 — Blocages et notifications | ✅ clos | couvert par M1/M6 |
 | M9 — Fin de mission et résilience | ✅ clos | vérifié en conditions réelles |
 
-**136 tests verts** — 119 dans `npm test`, 12 dans `npm run test:pty`, 5 dans `npm --prefix ui test`. La suite PTY est séparée parce que node-pty laisse des handles ouverts sous Windows et empêchait le processus de se terminer. Le décompte baisse de 138 à 136 avec le retrait du jeton : quatre tests disparaissent avec lui, deux le remplacent sur `Origin`.
+**139 tests verts** — 122 dans `npm test`, 12 dans `npm run test:pty`, 5 dans `npm --prefix ui test`. La suite PTY est séparée parce que node-pty laisse des handles ouverts sous Windows et empêchait le processus de se terminer.
+
+Le décompte a bougé deux fois : **−4 puis +2** au retrait du jeton (quatre tests disparaissent avec lui, deux le remplacent sur `Origin`), **+3** pour les fantômes du pool.
 
 La garde `MAX_PATH` a été avancée de M5 à M4, parce que `roots.mjs` devait exister pour décider où cloner : le daemon refuse désormais de démarrer si la racine ne laisse pas assez de marge.
 
@@ -206,6 +208,18 @@ Premier rendu. À ce stade le village ne montre que les sessions lancées hors d
 - [ ] Test de non-régression d'animation : sur trois ticks consécutifs sans changement d'état, vérifier qu'aucune animation n'est réinitialisée.
 
 **Acceptation :** les sessions Claude Code en cours sur la machine apparaissent et bougent en temps réel ; 40 agents tiennent 60 fps ; l'état de la flotte est lisible sans lire un mot.
+
+### Les fantômes du pool — 2026-07-31
+
+Constaté en usage réel : **huit sociétés à l'écran, dont quatre inventées par le village lui-même** — `spare336`, `spare8b8`, `spareed6`, `sparef66`.
+
+Claude Code tient un dossier de transcripts **par répertoire de travail**, et ces dossiers survivent au répertoire. Chaque workspace pré-chauffé du pool (`C:\av\w\<société>\spare???`) laissait donc le sien derrière lui. Le daemon les relisait, ne trouvait aucun manager correspondant en base, en concluait « projet étranger » et fabriquait une société en lecture seule par workspace mort.
+
+Le tri de §3.3 raisonnait sur la base seule, alors que le daemon **connaît sa propre racine de workspaces**. La règle manquante : une session ayant tourné sous cette racine n'est jamais un projet étranger, quoi qu'en dise la base.
+
+Le chemin porte l'identifiant de société (`<root>/<societyId 8>/<managerId 8>`, conséquence de la contrainte `MAX_PATH`), donc un workspace dont la société existe encore est **rattaché** à elle — une session lancée à la main dans un worktree reste visible. Tout le reste est le vestige d'un workspace disparu, et n'est pas affiché.
+
+Trois tests encodent la règle, parce qu'elle n'est pas devinable en relisant le code.
 
 ---
 
