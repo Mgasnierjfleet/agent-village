@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { openDb, HOME } from '../store/db.mjs';
-import { createServer } from './http.mjs';
+import { createServer, buildStamp } from './http.mjs';
 import { buildWorld, worldFingerprint } from '../model/world.mjs';
 import { addSociety, removeSociety } from '../model/societies.mjs';
 import { resolveShortRoot, checkPathBudget } from '../git/roots.mjs';
@@ -105,8 +105,24 @@ export async function start({ port = DEFAULT_PORT, sinceMs } = {}) {
 	await http.listen();
 	fs.writeFileSync(PID_FILE, JSON.stringify({ pid: process.pid, port, startedAt: Date.now() }));
 
+	/*
+	 * Tell open pages when the frontend has been rebuilt.
+	 *
+	 * `npm start` watches and rebuilds, but nothing reloads the tab, so every
+	 * change silently kept running the old bundle — a fixed bug looks exactly
+	 * like an unfixed one. The daemon already polls once a second; noticing a
+	 * new build costs one stat of a handful of files.
+	 */
+	let stamp = buildStamp();
+
 	const tick = setInterval(() => {
 		try {
+			const nextStamp = buildStamp();
+			if (stamp && nextStamp && nextStamp !== stamp) {
+				stamp = nextStamp;
+				http.broadcast('reload', { at: nextStamp });
+			}
+
 			const next = buildWorld({ db, sinceMs, ptyBlocks, livePtys: livePtys() });
 			const fp = worldFingerprint(next);
 			world = next;

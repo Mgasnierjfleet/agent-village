@@ -115,6 +115,15 @@ export class VillageService {
       if (b?.length) this.backlog$.next(b);
     });
 
+    /*
+     * The frontend was rebuilt: this tab is now running stale code.
+     *
+     * `ng build --watch` rewrites dist/ but nothing reloads the page, so a
+     * fixed bug is indistinguishable from an unfixed one until someone thinks
+     * to hard-refresh. Nobody does.
+     */
+    es.addEventListener('reload', () => location.reload());
+
     // EventSource reconnects on its own; there is nothing to do but say so.
     es.addEventListener('error', () => this.link.set('retrying'));
   }

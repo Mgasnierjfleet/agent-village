@@ -28,6 +28,29 @@ export function frontendBuilt() {
 	return fs.existsSync(INDEX);
 }
 
+/**
+ * A fingerprint of the built frontend, so a rebuild can be noticed.
+ *
+ * `npm start` runs `ng build --watch`, which rewrites `dist/` while the open
+ * tab keeps running the JavaScript it loaded minutes ago. Every fix then looks
+ * like it did not work — which is exactly how "le bouton diff ne fonctionne
+ * pas" survived three rounds of it actually being fixed. No-store caching does
+ * not help: it only matters once someone reloads, and nobody thinks to.
+ */
+export function buildStamp() {
+	try {
+		let stamp = 0;
+		for (const f of fs.readdirSync(PUBLIC)) {
+			if (!/\.(js|css|html)$/.test(f)) continue;
+			const st = fs.statSync(path.join(PUBLIC, f));
+			if (st.mtimeMs > stamp) stamp = st.mtimeMs;
+		}
+		return stamp;
+	} catch {
+		return 0;
+	}
+}
+
 const MIME = {
 	'.html': 'text/html; charset=utf-8',
 	'.js': 'text/javascript; charset=utf-8',

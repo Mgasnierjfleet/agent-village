@@ -34,7 +34,7 @@ Taille relative : **S** = quelques fichiers, mécanique · **M** = logique nouve
 | M8 — Blocages et notifications | ✅ clos | couvert par M1/M6 |
 | M9 — Fin de mission et résilience | ✅ clos | vérifié en conditions réelles |
 
-**144 tests verts** — 122 dans `npm test`, 12 dans `npm run test:pty`, 10 dans `npm --prefix ui test`. La suite PTY est séparée parce que node-pty laisse des handles ouverts sous Windows et empêchait le processus de se terminer.
+**149 tests verts** — 122 dans `npm test`, 12 dans `npm run test:pty`, 15 dans `npm --prefix ui test`. La suite PTY est séparée parce que node-pty laisse des handles ouverts sous Windows et empêchait le processus de se terminer.
 
 Le décompte suit les décisions plutôt que la taille du code : il monte quand une règle est encodée, il redescend quand une règle disparaît. Le retrait des sessions externes en a supprimé plus qu’il n’en a ajouté, ce qui est le signe attendu quand un correctif enlève du produit au lieu d’en rajouter.
 
@@ -47,6 +47,10 @@ Décision du propriétaire du projet, consignée au [RFC §4](./rfc.md#4-alterna
 Ce qui change pour la construction : **il faut `npm run build:ui`** avant que la page existe. Le daemon répond 503 avec la commande exacte, et `server.mjs` prévient au démarrage — une page blanche muette serait le pire des échecs.
 
 **Une seule commande.** `npm start` lance `tools/dev.mjs`, qui construit l'interface, attend la fin du premier build, démarre le daemon, ouvre le navigateur — et surtout **redescend les deux ensemble**. Le daemon tourne dans le processus de l'orchestrateur ; le build est un enfant qu'il tue explicitement.
+
+**Le rechargement, appris à la dure.** `ng build --watch` réécrit `dist/`, mais rien ne rechargeait l'onglet ouvert : chaque correctif continuait de s'exécuter en version périmée, et **un bug corrigé devient indiscernable d'un bug non corrigé**. C'est ainsi que « le bouton diff ne fonctionne pas » a survécu à trois tours où il était réellement réparé. Le `Cache-Control: no-store` n'y change rien — il ne sert qu'au moment d'un rechargement, et personne n'y pense.
+
+Le daemon sonde déjà à 1 Hz : il compare l'empreinte des fichiers construits et émet un événement `reload` sur le flux SSE. La page se recharge seule. Vérifié en touchant le bundle et en écoutant le flux.
 
 | | Commande | Quand |
 |---|---|---|
