@@ -34,7 +34,7 @@ Taille relative : **S** = quelques fichiers, mécanique · **M** = logique nouve
 | M8 — Blocages et notifications | ✅ clos | couvert par M1/M6 |
 | M9 — Fin de mission et résilience | ✅ clos | vérifié en conditions réelles |
 
-**165 tests verts** — 122 dans `npm test`, 12 dans `npm run test:pty`, 31 dans `npm --prefix ui test`. La suite PTY est séparée parce que node-pty laisse des handles ouverts sous Windows et empêchait le processus de se terminer.
+**178 tests verts** — 135 dans `npm test`, 12 dans `npm run test:pty`, 31 dans `npm --prefix ui test`. La suite PTY est séparée parce que node-pty laisse des handles ouverts sous Windows et empêchait le processus de se terminer.
 
 Le décompte suit les décisions plutôt que la taille du code : il monte quand une règle est encodée, il redescend quand une règle disparaît. Le retrait des sessions externes en a supprimé plus qu’il n’en a ajouté, ce qui est le signe attendu quand un correctif enlève du produit au lieu d’en rajouter.
 
@@ -228,6 +228,22 @@ Quatre tests, dont un qui vérifie que **le niveau de nesting supplémentaire ne
 **La casse de la lettre de lecteur, trouvée en usage réel.** `feature/recurrent2` s'affichait **deux fois** pour un même dépôt : cinq agents sous une carte, deux sous l'autre. Le `cwd` d'un transcript vient du shell qui a lancé la session, donc le même répertoire arrive tantôt en `C:\…`, tantôt en `c:\…`. Comparés comme des chaînes, ce sont deux endroits différents.
 
 Le défaut existait aussi un cran plus bas : `isInside` comparait caractère par caractère alors que les systèmes de fichiers Windows sont insensibles à la casse — une session déclarant `c:\` n'aurait pas été reconnue comme appartenant à une société enregistrée en `C:\`. `canonicalPath()` normalise séparateurs et casse, et n'abaisse la casse que pour les chemins à lettre de lecteur, pour qu'un système POSIX garde la sienne. Vérifié sur les données réelles : 2 cartes → 1, les sept managers réunis.
+
+### Bibliothèque de sous-agents — 2026-08-01
+
+Un menu de gauche apparaît, avec deux vues : **Village** et **Sous-agents**. La seconde est une bibliothèque de modèles que l'on crée, édite, et **assigne à un manager au moment de l'embauche**.
+
+**Le format est celui de Claude Code, pas un format à nous.** Un modèle est littéralement un fichier `.claude/agents/<nom>.md` — frontmatter YAML puis prompt système — rangé dans `~/.agent-village/agents/`. Assigner revient donc à **copier un fichier** : aucune traduction, rien à perdre dans un aller-retour, et un modèle édité à la main dans un éditeur apparaît tel quel dans l'app.
+
+**La copie est un instantané.** Le manager reçoit les modèles tels qu'ils étaient le jour de son embauche ; éditer un modèle ensuite ne réécrit jamais les instructions sous lesquelles un agent travaille déjà. C'est testé.
+
+**L'installation précède le spawn**, et c'est un ordre porteur : Claude Code lit `.claude/agents` à son démarrage, donc un modèle qui arrive une seconde trop tard est un modèle que le manager ne verra jamais. Le test capture le contenu du dossier *au moment du spawn*, pas après.
+
+**Import depuis une société.** La plupart des projets qui utilisent des sous-agents en ont déjà de bons — 6 dans `capacitor-hsh`, 4 dans `calame`. On les adopte d'un clic plutôt que de les retaper.
+
+**Le nom est validé, jamais échappé** : il devient un nom de fichier *et* l'identifiant sur lequel Claude Code fait la correspondance. `../../evil` est refusé avant que rien n'atteigne le disque.
+
+Une correction au passage : `AGENTS_DIR` était figé au chargement du module. Un test qui redirige `HOME` obtenait une copie neuve du module tandis que `hiring.mjs` gardait l'ancienne — les modèles étaient écrits dans un dossier et lus dans un autre. La résolution est devenue paresseuse, ce qui supprime la classe entière de problème.
 
 ### Le village ne montre que ce qu'il fait tourner — 2026-07-31
 

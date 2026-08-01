@@ -12,7 +12,7 @@
     "start:serve": "node tools/dev.mjs --serve",
     "stop": "node server.mjs stop",
     "daemon": "node server.mjs start",
-    "test": "node --test tests/transcripts.test.mjs tests/daemon.test.mjs tests/societies.test.mjs tests/worktree.test.mjs tests/hiring.test.mjs",
+    "test": "node --test tests/transcripts.test.mjs tests/daemon.test.mjs tests/societies.test.mjs tests/worktree.test.mjs tests/hiring.test.mjs tests/agents.test.mjs",
     "fixtures": "node tools/make-fixtures.mjs",
     "test:pty": "node tools/run-pty-tests.mjs",
     "test:all": "npm test && npm run test:pty",

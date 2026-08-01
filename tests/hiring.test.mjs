@@ -193,6 +193,60 @@ test('a mission becomes a manager with its own workspace and branch', async () =
 	assert.equal(db.managers().length, 1);
 });
 
+/*
+ * Subagent templates are copied in BEFORE the session spawns, because Claude
+ * Code reads `.claude/agents` when it boots: a template landing a second late
+ * is a template the manager never sees.
+ */
+test('the chosen subagent templates land in the workspace before the session starts', async () => {
+	const home = fs.mkdtempSync(path.join(os.tmpdir(), 'av-hag-'));
+	process.env.USERPROFILE = home;
+	process.env.HOME = home;
+	const agents = await import('../src/model/agents.mjs');
+	agents.saveTemplate({ name: 'relecteur', description: 'relit', body: 'Tu relis.' });
+	agents.saveTemplate({ name: 'ignore-moi', description: 'non choisi', body: 'x' });
+
+	const { db, society, root } = await makeSociety();
+
+	/** Records what existed on disk at the moment of the spawn. */
+	let agentsAtSpawn = [];
+	const ptys = {
+		...fakePtys(),
+		spawn: (id, opts) => {
+			try {
+				agentsAtSpawn = fs.readdirSync(path.join(opts.cwd, '.claude', 'agents'));
+			} catch {
+				agentsAtSpawn = [];
+			}
+			return { ok: true, pid: 1 };
+		},
+	};
+
+	const r = await hire({
+		db,
+		pool: null,
+		ptys,
+		society,
+		mission: 'avec des sous-agents',
+		agents: ['relecteur'],
+		root,
+	});
+	assert.equal(r.ok, true, r.error);
+
+	assert.deepEqual(agentsAtSpawn, ['relecteur.md'], 'installé avant le spawn, et lui seul');
+	assert.match(
+		fs.readFileSync(path.join(r.worktreePath, '.claude', 'agents', 'relecteur.md'), 'utf8'),
+		/Tu relis/,
+	);
+});
+
+test('hiring without templates leaves the workspace untouched', async () => {
+	const { db, society, root } = await makeSociety();
+	const r = await hire({ db, pool: null, ptys: fakePtys(), society, mission: 'sans agents', root });
+	assert.equal(r.ok, true, r.error);
+	assert.equal(fs.existsSync(path.join(r.worktreePath, '.claude', 'agents')), false);
+});
+
 test('an empty mission is refused', async () => {
 	const { db, society, root } = await makeSociety();
 	const r = await hire({ db, pool: null, ptys: fakePtys(), society, mission: '   ', root });

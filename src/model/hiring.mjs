@@ -18,6 +18,7 @@ import { createWorktree, removeWorktree, branchNameFor } from '../git/worktree.m
 import { worktreesRoot as worktreesRootOf } from '../git/roots.mjs';
 import { git } from '../git/repo.mjs';
 import { newSessionId, buildArgs, resolveClaudeBin, sanitizedEnv } from '../claude/session.mjs';
+import { installInto } from './agents.mjs';
 
 const newId = () => crypto.randomBytes(6).toString('hex');
 
@@ -166,7 +167,16 @@ export function createPool({ root, log = () => {}, size = 1 } = {}) {
  * manager is born `preparing` and the workspace is built behind it, so the
  * village never shows a frozen screen — the character is simply settling in.
  */
-export async function hire({ db, pool, ptys, society, mission, root, log = () => {} }) {
+export async function hire({
+	db,
+	pool,
+	ptys,
+	society,
+	mission,
+	agents = [],
+	root,
+	log = () => {},
+}) {
 	const text = String(mission ?? '').trim();
 	if (!text) return { ok: false, error: 'écris une mission' };
 	if (!society) return { ok: false, error: 'société inconnue' };
@@ -176,6 +186,18 @@ export async function hire({ db, pool, ptys, society, mission, root, log = () =>
 	const warm = pool?.claim(society.id) ?? null;
 
 	const finish = async (worktreePath, branch) => {
+		/*
+		 * Templates are copied in before the session starts, never after: Claude
+		 * Code reads `.claude/agents` when it boots, so a template that lands a
+		 * second late is a template the manager will never see.
+		 */
+		if (agents.length) {
+			const r = installInto(worktreePath, agents);
+			if (r.ok && r.installed.length) {
+				log(`sous-agents installés : ${r.installed.join(', ')}`);
+			}
+		}
+
 		const { env } = sanitizedEnv();
 		const spawned = ptys.spawn(managerId, {
 			bin: resolveClaudeBin(),

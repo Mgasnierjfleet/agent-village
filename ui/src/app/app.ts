@@ -4,10 +4,19 @@
  * A window onto the daemon, nothing more: closing it stops nothing, and every
  * piece of state on screen is recomputed by the daemon from disk (RFC §3.1).
  */
-import { ChangeDetectionStrategy, Component, computed, inject, signal, viewChild } from '@angular/core';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  computed,
+  effect,
+  inject,
+  signal,
+  viewChild,
+} from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { AgentsViewComponent } from './agents-view';
 import { NotifyService } from './notify.service';
-import type { AddSocietyReply, Manager, Society } from './protocol';
+import type { AddSocietyReply, AgentListReply, Manager, Society } from './protocol';
 import { SocietyComponent } from './society';
 import { TerminalComponent } from './terminal';
 import { VillageService } from './village.service';
@@ -17,7 +26,7 @@ type NoticeKind = 'ok' | 'err' | 'busy' | '';
 @Component({
   selector: 'app-root',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [SocietyComponent, TerminalComponent],
+  imports: [AgentsViewComponent, SocietyComponent, TerminalComponent],
   template: `
     <header id="bar">
       <h1>Agent&nbsp;Village</h1>
@@ -52,7 +61,20 @@ type NoticeKind = 'ok' | 'err' | 'busy' | '';
       </form>
     }
 
-    <main id="village">
+    <div id="shell">
+      <nav id="sidebar">
+        <button type="button" [class.on]="view() === 'village'" (click)="view.set('village')">
+          <span class="sb-icon">🏘</span><span class="sb-label">Village</span>
+        </button>
+        <button type="button" [class.on]="view() === 'agents'" (click)="view.set('agents')">
+          <span class="sb-icon">👥</span><span class="sb-label">Sous-agents</span>
+        </button>
+      </nav>
+
+      @if (view() === 'agents') {
+        <app-agents-view />
+      } @else {
+        <main id="village">
       @if (link() === 'no-daemon') {
         <div class="authwall">
           <h2>Le daemon ne tourne pas</h2>
@@ -94,13 +116,16 @@ npm start</pre>
         @for (s of societies(); track s.id) {
           <app-society
             [society]="s"
+            [agents]="agentNames()"
             (remove)="removeSociety(s)"
             (hire)="hireManager(s, $event)"
             (managerClick)="onManagerClick($event)"
           />
         }
       }
-    </main>
+        </main>
+      }
+    </div>
 
     <app-terminal />
   `,
@@ -109,6 +134,11 @@ export class App {
   private readonly village = inject(VillageService);
   protected readonly notify = inject(NotifyService);
   private readonly terminal = viewChild.required(TerminalComponent);
+
+  readonly view = signal<'village' | 'agents'>('village');
+
+  /** Template names offered when hiring; loaded once, refreshed on view. */
+  readonly agentNames = signal<string[]>([]);
 
   readonly adding = signal(false);
   readonly addBusy = signal(false);
@@ -174,6 +204,13 @@ export class App {
     });
 
     void this.village.start();
+    void this.loadAgentNames();
+
+    // Leaving the template library is the moment the hire form's list may be
+    // out of date, so it is refreshed then rather than polled.
+    effect(() => {
+      if (this.view() === 'village') void this.loadAgentNames();
+    });
   }
 
   toggleAdd(): void {
@@ -213,9 +250,20 @@ export class App {
     if (!r.ok) this.say(r.error ?? 'échec du retrait', 'err');
   }
 
-  async hireManager(s: Society, mission: string): Promise<void> {
-    const r = await this.village.send({ type: 'manager:hire', societyId: s.id, mission });
+  async hireManager(s: Society, req: { mission: string; agents: string[] }): Promise<void> {
+    const r = await this.village.send({
+      type: 'manager:hire',
+      societyId: s.id,
+      mission: req.mission,
+      agents: req.agents,
+    });
     if (!r.ok) this.say(r.error ?? 'échec de l’embauche', 'err');
+  }
+
+  /** Kept fresh so a template created in the other view is offered here. */
+  private async loadAgentNames(): Promise<void> {
+    const r = await this.village.send<AgentListReply>({ type: 'agent:list' });
+    if (r.ok) this.agentNames.set((r.agents ?? []).map((a) => a.name));
   }
 
   async onManagerClick(m: Manager): Promise<void> {

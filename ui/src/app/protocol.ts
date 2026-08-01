@@ -112,7 +112,13 @@ export type OutboundMessage =
   | { type: 'society:list' }
   | { type: 'society:add'; target: string }
   | { type: 'society:remove'; id: string }
-  | { type: 'manager:hire'; societyId: string; mission: string }
+  | { type: 'manager:hire'; societyId: string; mission: string; agents?: string[] }
+  | { type: 'agent:list' }
+  | { type: 'agent:get'; name: string }
+  | { type: 'agent:save'; agent: AgentTemplate }
+  | { type: 'agent:remove'; name: string }
+  | { type: 'agent:discover'; societyId: string }
+  | { type: 'agent:import'; societyId: string; names: string[] }
   | { type: 'manager:stop'; managerId: string }
   | { type: 'manager:wake'; managerId: string }
   | { type: 'manager:summary'; managerId: string }
@@ -123,6 +129,23 @@ export type OutboundMessage =
   | { type: 'pty:input'; managerId: string; data: string }
   | { type: 'pty:resize'; managerId: string; cols: number; rows: number }
   | { type: 'pty:attach'; managerId: string };
+
+/**
+ * A subagent template — the `.claude/agents/*.md` file, split for editing.
+ * `raw` is the source of truth; the rest is what the form shows.
+ */
+export interface AgentTemplate {
+  name: string;
+  description: string;
+  model: string;
+  color: string;
+  body: string;
+  raw?: string;
+}
+
+export interface AgentListReply extends Reply {
+  agents?: AgentTemplate[];
+}
 
 /** Every reply carries `ok`; the rest depends on the message. */
 export interface Reply {

@@ -21,6 +21,14 @@ import {
 import { createPtyPool } from '../claude/pty.mjs';
 import { createPool, hire, stopManager, dismissManager, wakeManager } from '../model/hiring.mjs';
 import { environmentReport } from '../claude/session.mjs';
+import {
+	listTemplates,
+	getTemplate,
+	saveTemplate,
+	removeTemplate,
+	discoverIn,
+	importFrom,
+} from '../model/agents.mjs';
 
 export const DEFAULT_PORT = 7787;
 const PID_FILE = path.join(HOME, 'daemon.pid');
@@ -283,9 +291,34 @@ async function handleMessage(msg, { db, root, ptys, pool, reaper, onStopRequest 
 					ptys,
 					society: societyOf(msg.societyId),
 					mission: msg.mission,
+					agents: msg.agents,
 					root,
 					log: (m) => process.stdout.write(`${m}\n`),
 				});
+
+			// ------------------------------------------------ subagent templates
+			case 'agent:list':
+				return { ok: true, agents: listTemplates() };
+			case 'agent:get': {
+				const t = getTemplate(msg.name);
+				return t ? { ok: true, agent: t } : { ok: false, error: 'modèle introuvable' };
+			}
+			case 'agent:save':
+				return saveTemplate(msg.agent ?? {});
+			case 'agent:remove':
+				return removeTemplate(msg.name);
+			case 'agent:discover': {
+				// What a repository already carries, so good agents can be adopted
+				// rather than retyped.
+				const soc = societyOf(msg.societyId);
+				if (!soc) return { ok: false, error: 'société inconnue' };
+				return { ok: true, agents: discoverIn(soc.repoPath) };
+			}
+			case 'agent:import': {
+				const soc = societyOf(msg.societyId);
+				if (!soc) return { ok: false, error: 'société inconnue' };
+				return importFrom(soc.repoPath, msg.names);
+			}
 			case 'manager:stop':
 				return stopManager({ db, ptys, managerId: msg.managerId });
 			case 'manager:wake':

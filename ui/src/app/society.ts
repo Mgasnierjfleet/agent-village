@@ -95,6 +95,20 @@ export function subagentAsRenderable(a: Subagent): Renderable {
           [disabled]="busy()"
         />
         <button type="submit" [disabled]="busy()">{{ busy() ? 'préparation…' : 'Embaucher' }}</button>
+
+        <!-- Copied into the workspace before the session starts, or the
+             manager boots without ever seeing them. -->
+        @if (agents().length) {
+          <div class="hire-agents">
+            <span class="hire-agents-label">Sous-agents à lui donner :</span>
+            @for (a of agents(); track a) {
+              <label>
+                <input type="checkbox" [checked]="chosen().has(a)" (change)="toggleAgent(a)" />
+                <span>{{ a }}</span>
+              </label>
+            }
+          </div>
+        }
       </form>
     }
 
@@ -130,13 +144,16 @@ export function subagentAsRenderable(a: Subagent): Renderable {
 })
 export class SocietyComponent {
   readonly society = input.required<Society>();
+  /** Template names available to attach to a new manager. */
+  readonly agents = input<string[]>([]);
 
   readonly remove = output<void>();
-  readonly hire = output<string>();
+  readonly hire = output<{ mission: string; agents: string[] }>();
   readonly managerClick = output<Manager>();
 
   readonly hiring = signal(false);
   readonly busy = signal(false);
+  readonly chosen = signal<Set<string>>(new Set());
 
   readonly renderManager = managerAsRenderable;
   readonly renderSubagent = subagentAsRenderable;
@@ -191,15 +208,23 @@ export class SocietyComponent {
     this.hiring.update((v) => !v);
   }
 
+  toggleAgent(name: string): void {
+    const next = new Set(this.chosen());
+    if (next.has(name)) next.delete(name);
+    else next.add(name);
+    this.chosen.set(next);
+  }
+
   submitHire(event: Event): void {
     event.preventDefault();
     const form = event.target as HTMLFormElement;
-    const input = form.querySelector('input');
+    const input = form.querySelector('input[type="text"]') as HTMLInputElement | null;
     const mission = input?.value.trim() ?? '';
     if (!mission) return;
-    this.hire.emit(mission);
+    this.hire.emit({ mission, agents: [...this.chosen()] });
     if (input) input.value = '';
     this.hiring.set(false);
+    this.chosen.set(new Set());
   }
 
   /** Let the parent report the outcome without owning this component's state. */

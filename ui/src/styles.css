@@ -186,6 +186,204 @@ form.hire button:disabled { opacity: 0.55; cursor: default; }
 	cursor: pointer;
 }
 
+/* ----------------------------------------------------------------- shell */
+
+#shell { display: flex; align-items: stretch; min-height: calc(100vh - 45px); }
+
+#sidebar {
+	flex: 0 0 auto;
+	width: 176px;
+	padding: 12px 8px;
+	border-right: 1px solid var(--line);
+	background: var(--panel);
+	display: flex;
+	flex-direction: column;
+	gap: 3px;
+}
+#sidebar button {
+	display: flex;
+	align-items: center;
+	gap: 9px;
+	background: none;
+	border: 0;
+	border-radius: 7px;
+	color: var(--dim);
+	font: inherit;
+	font-size: 12.5px;
+	padding: 8px 10px;
+	cursor: pointer;
+	text-align: left;
+}
+#sidebar button:hover { background: var(--panel-2); color: var(--txt); }
+#sidebar button.on { background: var(--panel-2); color: var(--txt); box-shadow: inset 2px 0 0 var(--c); }
+.sb-icon { font-size: 14px; line-height: 1; }
+
+#shell #village { flex: 1; min-width: 0; }
+
+/* -------------------------------------------------------- agent templates */
+
+.agents-view { flex: 1; min-width: 0; display: flex; }
+
+.ag-list {
+	flex: 0 0 auto;
+	width: 280px;
+	border-right: 1px solid var(--line);
+	overflow: auto;
+	padding-bottom: 20px;
+}
+.ag-list > header {
+	display: flex;
+	align-items: center;
+	padding: 10px 12px;
+	border-bottom: 1px solid var(--line);
+}
+.ag-list h2 { font-size: 13px; margin: 0; flex: 1; }
+.ag-new {
+	background: none;
+	border: 1px solid var(--line);
+	border-radius: 5px;
+	color: var(--dim);
+	font: inherit;
+	font-size: 11px;
+	padding: 2px 8px;
+	cursor: pointer;
+}
+.ag-new:hover { color: var(--txt); border-color: var(--c); }
+
+.ag-item {
+	display: flex;
+	align-items: flex-start;
+	gap: 8px;
+	width: 100%;
+	background: none;
+	border: 0;
+	border-bottom: 1px solid var(--line);
+	color: var(--txt);
+	font: inherit;
+	padding: 9px 12px;
+	cursor: pointer;
+	text-align: left;
+}
+.ag-item:hover { background: var(--panel); }
+.ag-item.on { background: var(--panel-2); box-shadow: inset 2px 0 0 var(--c); }
+.ag-dot { flex: 0 0 auto; width: 8px; height: 8px; border-radius: 50%; margin-top: 5px; }
+.ag-item-body { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.ag-item-name { font-size: 12.5px; font-weight: 600; }
+.ag-item-desc {
+	font-size: 11px;
+	color: var(--dim);
+	display: -webkit-box;
+	-webkit-line-clamp: 2;
+	-webkit-box-orient: vertical;
+	overflow: hidden;
+}
+
+.ag-import { padding: 12px; border-top: 1px solid var(--line); margin-top: 8px; }
+.ag-import h3 { font-size: 11px; color: var(--dim); margin: 0 0 7px; font-weight: 600; }
+.ag-imp-soc {
+	display: block;
+	width: 100%;
+	background: none;
+	border: 1px solid var(--line);
+	border-radius: 5px;
+	color: var(--txt);
+	font: inherit;
+	font-size: 11.5px;
+	padding: 4px 8px;
+	margin-bottom: 4px;
+	cursor: pointer;
+	text-align: left;
+}
+.ag-imp-soc:hover { border-color: var(--c); }
+.ag-imp-line { display: flex; align-items: center; gap: 6px; font-size: 11.5px; padding: 2px 0; }
+.ag-imp-go {
+	margin-top: 7px;
+	background: var(--c);
+	color: #0d1117;
+	border: 0;
+	border-radius: 5px;
+	font: inherit;
+	font-size: 11.5px;
+	font-weight: 600;
+	padding: 4px 10px;
+	cursor: pointer;
+}
+.ag-imp-go:disabled { opacity: 0.45; cursor: default; }
+.ag-note { padding: 12px; color: var(--dim); font-size: 11.5px; line-height: 1.5; }
+
+.ag-editor { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.ag-editor form { display: flex; flex-direction: column; gap: 12px; padding: 14px 16px; flex: 1; min-height: 0; }
+.ag-row { display: flex; gap: 12px; }
+.ag-editor label { display: flex; flex-direction: column; gap: 4px; font-size: 11px; color: var(--dim); }
+.ag-row label:first-child { flex: 1; }
+.ag-full { flex-shrink: 0; }
+.ag-grow { flex: 1; min-height: 0; }
+.ag-grow textarea { flex: 1; min-height: 200px; }
+
+.ag-editor input,
+.ag-editor select,
+.ag-editor textarea {
+	background: var(--bg);
+	border: 1px solid var(--line);
+	border-radius: 6px;
+	color: var(--txt);
+	font: inherit;
+	font-size: 12.5px;
+	padding: 6px 9px;
+	resize: vertical;
+}
+.ag-editor textarea {
+	font-family: Cascadia Mono, Consolas, ui-monospace, monospace;
+	font-size: 12px;
+	line-height: 1.5;
+}
+.ag-editor input:focus,
+.ag-editor select:focus,
+.ag-editor textarea:focus { outline: none; border-color: var(--c); }
+.ag-editor input[readonly] { opacity: 0.6; }
+
+.ag-actions { display: flex; align-items: center; gap: 10px; }
+.ag-actions button[type='submit'] {
+	background: var(--c);
+	color: #0d1117;
+	border: 0;
+	border-radius: 6px;
+	font: inherit;
+	font-size: 12px;
+	font-weight: 600;
+	padding: 6px 14px;
+	cursor: pointer;
+}
+.ag-actions button:disabled { opacity: 0.5; cursor: default; }
+.ag-del {
+	background: none;
+	border: 1px solid var(--line);
+	border-radius: 6px;
+	color: var(--dim);
+	font: inherit;
+	font-size: 12px;
+	padding: 6px 12px;
+	cursor: pointer;
+}
+.ag-del:hover { color: #f4685f; border-color: #f4685f; }
+.ag-msg { font-size: 11.5px; }
+.ag-msg.ok { color: #4ec98a; }
+.ag-msg.err { color: #f4685f; }
+
+/* Which subagents a new manager is given, chosen at hire time. */
+.hire-agents {
+	flex-basis: 100%;
+	display: flex;
+	flex-wrap: wrap;
+	gap: 10px;
+	align-items: center;
+	padding-top: 4px;
+}
+.hire-agents-label { font-size: 11px; color: var(--dim); }
+.hire-agents label { display: flex; align-items: center; gap: 4px; font-size: 11.5px; }
+
+form.hire { flex-wrap: wrap; }
+
 /* ---------------------------------------------------------------- village */
 
 #village {
