@@ -181,6 +181,37 @@ test('the end-of-mission summary reports what the manager did', async () => {
 	assert.equal(s.dirty, false);
 });
 
+/*
+ * Asking "what has this agent done" mid-mission is the normal case, and
+ * `base...HEAD` cannot answer it: nothing is committed yet. Observed on a real
+ * manager — the panel reported "aucun fichier modifié" about a workspace whose
+ * only file had just been rewritten.
+ */
+test('the summary shows work in progress, not only what is committed', async () => {
+	const repo = await makeRepo();
+	const root = testRoot();
+	const w = await createWorktree({
+		repoPath: repo,
+		societyId: 'soc12345',
+		managerId: 'mgr12345',
+		mission: 'en cours',
+		base: 'main',
+		root,
+	});
+
+	// Exactly the state of a manager at work: edited, nothing committed.
+	fs.writeFileSync(path.join(w.worktreePath, 'app.txt'), 'base\nchangé par l’agent\n');
+	fs.writeFileSync(path.join(w.worktreePath, 'brand-new.txt'), 'créé par l’agent\n');
+
+	const s = await summarise({ worktreePath: w.worktreePath, base: 'main' });
+
+	assert.equal(s.commits.length, 0, 'rien de commité, par construction');
+	assert.equal(s.stat, '', 'la vue commitée est vide, et c’est correct');
+	assert.match(s.workingStat, /app\.txt/, 'le fichier modifié doit apparaître');
+	assert.deepEqual(s.untracked, ['brand-new.txt'], 'aucun diff ne montrerait celui-ci');
+	assert.equal(s.dirty, true);
+});
+
 // ------------------------------------------------------------------ removal
 
 test('removal is refused while work would be lost', async () => {

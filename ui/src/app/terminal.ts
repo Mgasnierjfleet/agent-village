@@ -174,15 +174,34 @@ export class TerminalComponent implements AfterViewInit, OnDestroy {
       this.diff.set(r.error ?? 'diff indisponible');
       return;
     }
+    /*
+     * Committed and in-progress work are reported separately, because during a
+     * mission the committed half is usually empty — and saying "aucun fichier
+     * modifié" about a workspace that was just edited is worse than saying
+     * nothing at all.
+     */
     const commits = r.commits ?? [];
-    this.diff.set(
-      [
-        `branche : ${r.branch}`,
-        commits.length ? `\ncommits (${commits.length}) :\n  ${commits.join('\n  ')}` : '\naucun commit',
-        r.stat ? `\n${r.stat}` : '\naucun fichier modifié',
-        r.dirty ? `\n⚠ ${r.dirtyCount} fichier(s) non commités` : '',
-      ].join('\n'),
+    const untracked = r.untracked ?? [];
+    const parts = [`branche : ${r.branch}`];
+
+    parts.push(
+      commits.length
+        ? `\ncommits (${commits.length}) :\n  ${commits.join('\n  ')}\n${r.stat ?? ''}`
+        : '\naucun commit pour l’instant',
     );
+
+    if (r.workingStat || untracked.length) {
+      parts.push('\nen cours, non commité :');
+      if (r.workingStat) parts.push(r.workingStat);
+      if (untracked.length) {
+        parts.push(`  nouveaux fichiers :\n    ${untracked.slice(0, 20).join('\n    ')}`);
+        if (untracked.length > 20) parts.push(`    … et ${untracked.length - 20} autres`);
+      }
+    } else if (!commits.length) {
+      parts.push('\nrien de modifié pour l’instant');
+    }
+
+    this.diff.set(parts.join('\n'));
   }
 
   stop(): void {

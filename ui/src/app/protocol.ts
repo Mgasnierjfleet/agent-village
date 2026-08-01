@@ -131,7 +131,13 @@ export interface Reply {
 export interface SummaryReply extends Reply {
   branch?: string;
   commits?: string[];
+  /** Committed work only: `base...HEAD`. Empty for a mission still in flight. */
   stat?: string;
+  files?: string[];
+  /** Staged and unstaged against HEAD — what the agent has done but not committed. */
+  workingStat?: string;
+  /** No diff will ever show these, so they are listed on their own. */
+  untracked?: string[];
   dirty?: boolean;
   dirtyCount?: number;
 }

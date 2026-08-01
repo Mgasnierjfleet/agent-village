@@ -84,14 +84,24 @@ export async function isMerged({ repoPath, branch, base }) {
 /**
  * What the manager did.
  *
- * Three dots, not two: we want the manager's own work, not whatever the base
- * branch moved on to in the meantime.
+ * Three dots, not two, for the committed part: we want the manager's own work,
+ * not whatever the base branch moved on to in the meantime.
+ *
+ * BUT COMMITTED IS NOT ALL OF IT. `base...HEAD` only sees what has been
+ * committed, and a manager still working has usually committed nothing — so
+ * the panel confidently reported "aucun fichier modifié" about a workspace
+ * that had just been edited. Asking "what did this agent do" during the
+ * mission is the normal case, not the exception, so the working tree is part
+ * of the answer: `diff --stat HEAD` covers staged and unstaged alike, and
+ * untracked files are listed separately because no diff will ever show them.
  */
 export async function summarise({ worktreePath, base }) {
-	const [stat, names, log] = await Promise.all([
+	const [stat, names, log, working, untracked] = await Promise.all([
 		git(['diff', '--stat', `${base}...HEAD`], { cwd: worktreePath }),
 		git(['diff', '--name-only', `${base}...HEAD`], { cwd: worktreePath }),
 		git(['log', '--oneline', `${base}..HEAD`], { cwd: worktreePath }),
+		git(['diff', '--stat', 'HEAD'], { cwd: worktreePath }),
+		git(['ls-files', '--others', '--exclude-standard'], { cwd: worktreePath }),
 	]);
 	const dirty = await isDirty(worktreePath);
 	return {
@@ -99,6 +109,8 @@ export async function summarise({ worktreePath, base }) {
 		stat: stat.ok ? stat.stdout : '',
 		files: names.ok && names.stdout ? names.stdout.split('\n').filter(Boolean) : [],
 		commits: log.ok && log.stdout ? log.stdout.split('\n').filter(Boolean) : [],
+		workingStat: working.ok ? working.stdout : '',
+		untracked: untracked.ok && untracked.stdout ? untracked.stdout.split('\n').filter(Boolean) : [],
 		dirty: dirty.ok ? dirty.dirty : false,
 		dirtyCount: dirty.ok ? dirty.count : 0,
 	};

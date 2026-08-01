@@ -34,7 +34,7 @@ Taille relative : **S** = quelques fichiers, mécanique · **M** = logique nouve
 | M8 — Blocages et notifications | ✅ clos | couvert par M1/M6 |
 | M9 — Fin de mission et résilience | ✅ clos | vérifié en conditions réelles |
 
-**143 tests verts** — 121 dans `npm test`, 12 dans `npm run test:pty`, 10 dans `npm --prefix ui test`. La suite PTY est séparée parce que node-pty laisse des handles ouverts sous Windows et empêchait le processus de se terminer.
+**144 tests verts** — 122 dans `npm test`, 12 dans `npm run test:pty`, 10 dans `npm --prefix ui test`. La suite PTY est séparée parce que node-pty laisse des handles ouverts sous Windows et empêchait le processus de se terminer.
 
 Le décompte suit les décisions plutôt que la taille du code : il monte quand une règle est encodée, il redescend quand une règle disparaît. Le retrait des sessions externes en a supprimé plus qu’il n’en a ajouté, ce qui est le signe attendu quand un correctif enlève du produit au lieu d’en rajouter.
 
@@ -285,7 +285,7 @@ Isolation seule, sans lancement de session. Le jalon qui rend la parallélisatio
       3. Effacement via l'API à préfixe `\\?\`, **en file d'attente et en fond**. Jamais synchrone : la traversée seule dépasse 5 minutes.
 - [ ] État `deleting` affiché — le personnage quitte le village immédiatement, le disque se libère ensuite.
 - [ ] Gérer l'échec d'effacement (handle ouvert, antivirus) : réessai au prochain démarrage du daemon, jamais de blocage.
-- [ ] Diff de fin de mission : `git diff --stat <base>...HEAD` (trois points — ce que le manager a fait, pas ce que la base a bougé) + `git log --oneline`.
+- [x] Diff de fin de mission : `git diff --stat <base>...HEAD` (trois points — ce que le manager a fait, pas ce que la base a bougé) + `git log --oneline`, **plus le travail en cours**. Constaté en usage : `base...HEAD` ne voit que le commité, et un manager au travail n'a rien commité — le panneau annonçait « aucun fichier modifié » sur un workspace qui venait d'être édité. `diff --stat HEAD` couvre l'indexé et le non-indexé, et les fichiers non suivis sont listés à part puisque aucun diff ne les montrera jamais.
 - [ ] Test : deux worktrees simultanés sur le même dépôt, écriture dans le même fichier depuis les deux, aucun conflit.
 - [ ] Test : suppression d'un workspace dont un fichier est verrouillé — le dépôt doit rester cohérent.
 
