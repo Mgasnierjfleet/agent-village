@@ -331,6 +331,18 @@ village.addEventListener('click', async (e) => {
 	if (!chr) return;
 	const m = findManager(chr.dataset.manager);
 	if (!m) return;
+
+	// An orphan has no terminal to open: its process died with a previous
+	// daemon. But its worktree, branch and transcript survived, so `--resume`
+	// picks the conversation up where it stopped.
+	if (m.state === 'orphan') {
+		if (!confirm(`Réveiller « ${m.mission ?? m.title ?? m.id} » ?\n\nLa session reprend où elle s’était arrêtée.`))
+			return;
+		const r = await send({ type: 'manager:wake', managerId: m.id });
+		if (!r.ok) alert(r.error ?? 'réveil impossible');
+		return;
+	}
+
 	if (!m.driveable) {
 		addMsg.className = 'err';
 		addMsg.textContent = 'session externe : lisible, mais non pilotable depuis l’app';
@@ -402,6 +414,24 @@ function connect() {
 	es.addEventListener('alert', (e) => {
 		try {
 			notify(JSON.parse(e.data));
+		} catch {
+			/* ignore */
+		}
+	});
+	es.addEventListener('backlog', (e) => {
+		// What piled up while no page was open. One summary, not a burst of
+		// stale notifications.
+		try {
+			const waiting = JSON.parse(e.data);
+			if (!waiting.length) return;
+			const who = waiting.slice(0, 3).map((w) => w.agent).join(', ');
+			addMsg.className = 'err';
+			addMsg.textContent =
+				waiting.length === 1
+					? `${who} t’attend`
+					: `${waiting.length} agents t’attendent — ${who}${waiting.length > 3 ? '…' : ''}`;
+			addForm.hidden = false;
+			beep(waiting[0]?.blocker?.kind ?? 'question');
 		} catch {
 			/* ignore */
 		}

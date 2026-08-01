@@ -10,9 +10,9 @@ import { loadOrCreateToken } from './security.mjs';
 import { buildWorld, worldFingerprint } from '../model/world.mjs';
 import { addSociety, removeSociety } from '../model/societies.mjs';
 import { resolveShortRoot, checkPathBudget } from '../git/roots.mjs';
-import { createReaper, removeWorktree } from '../git/worktree.mjs';
+import { createReaper, removeWorktree, summarise } from '../git/worktree.mjs';
 import { createPtyPool } from '../claude/pty.mjs';
-import { createPool, hire, stopManager, dismissManager } from '../model/hiring.mjs';
+import { createPool, hire, stopManager, dismissManager, wakeManager } from '../model/hiring.mjs';
 import { environmentReport } from '../claude/session.mjs';
 
 export const DEFAULT_PORT = 7787;
@@ -86,7 +86,8 @@ export async function start({ port = DEFAULT_PORT, sinceMs } = {}) {
 	reaper.sweep();
 	const pool = createPool({ root, log: (m) => process.stdout.write(`${m}\n`) });
 
-	let world = buildWorld({ db, sinceMs, ptyBlocks });
+	const livePtys = () => new Set(ptys.ids());
+	let world = buildWorld({ db, sinceMs, ptyBlocks, livePtys: livePtys() });
 	let fingerprint = worldFingerprint(world);
 	/** blocker hash → true, so an alert fires once per blocker, not per tick. */
 	const alerted = new Map();
@@ -95,6 +96,7 @@ export async function start({ port = DEFAULT_PORT, sinceMs } = {}) {
 		port,
 		token,
 		getWorld: () => world,
+		getBacklog: () => backlog(world),
 		onMessage: (msg) => handleMessage(msg, { db, root, ptys, pool, reaper }),
 	});
 
@@ -103,7 +105,7 @@ export async function start({ port = DEFAULT_PORT, sinceMs } = {}) {
 
 	const tick = setInterval(() => {
 		try {
-			const next = buildWorld({ db, sinceMs, ptyBlocks });
+			const next = buildWorld({ db, sinceMs, ptyBlocks, livePtys: livePtys() });
 			const fp = worldFingerprint(next);
 			world = next;
 			if (fp !== fingerprint) {
@@ -174,6 +176,22 @@ export async function start({ port = DEFAULT_PORT, sinceMs } = {}) {
 }
 
 /**
+ * Blockers waiting right now.
+ *
+ * With no page open no notification can be shown, so the daemon simply keeps
+ * the state and a freshly attached page is told what it missed. Otherwise
+ * closing the window for an afternoon means silently losing every alert.
+ */
+function backlog(world) {
+	const waiting = [];
+	for (const s of world.societies)
+		for (const m of s.managers)
+			for (const a of [m, ...m.subagents])
+				if (a.blocker) waiting.push({ society: s.name, agent: a.name ?? a.title ?? a.id, blocker: a.blocker });
+	return waiting;
+}
+
+/**
  * Emit one alert per distinct blocker.
  *
  * Without this an agent blocked for ten minutes would emit six hundred
@@ -228,6 +246,20 @@ async function handleMessage(msg, { db, root, ptys, pool, reaper }) {
 				});
 			case 'manager:stop':
 				return stopManager({ db, ptys, managerId: msg.managerId });
+			case 'manager:wake':
+				return await wakeManager({ db, ptys, managerId: msg.managerId });
+			case 'manager:summary': {
+				// End of mission: what did this manager actually change?
+				const m = db.managers().find((x) => x.id === msg.managerId);
+				if (!m) return { ok: false, error: 'manager inconnu' };
+				const soc = societyOf(m.societyId);
+				if (!soc) return { ok: false, error: 'société inconnue' };
+				return {
+					ok: true,
+					branch: m.branch,
+					...(await summarise({ worktreePath: m.worktreePath, base: soc.defaultBranch })),
+				};
+			}
 			case 'manager:dismiss':
 				return await dismissManager({
 					db,

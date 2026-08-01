@@ -316,6 +316,20 @@ form.hire button:disabled { opacity: 0.55; cursor: default; }
 /* idle: greyed and still */
 .is-idle .body { filter: grayscale(1); opacity: 0.42; }
 
+/* orphan: sitting, but there is something to do about it — it can be woken */
+.is-orphan .body { filter: grayscale(0.6); opacity: 0.55; }
+.is-orphan .rig { transform: translateY(5px) scaleY(0.92); transform-origin: 32px 62px; }
+.is-orphan .torso, .is-orphan .skull, .is-orphan .arm rect { fill: #7d8798; }
+.is-orphan .chr-stage::after {
+	content: '⟳';
+	position: absolute;
+	top: -2px;
+	right: -2px;
+	font-size: 13px;
+	color: var(--c);
+	animation: pop 2s ease-in-out infinite;
+}
+
 /* done: sitting down, asleep */
 .is-done .body { filter: grayscale(0.75); opacity: 0.5; }
 .is-done .rig { transform: translateY(5px) scaleY(0.9); transform-origin: 32px 62px; }
@@ -414,6 +428,8 @@ form.hire button:disabled { opacity: 0.55; cursor: default; }
 }
 .term-live { font-size: 11px; color: var(--dim); }
 .term-live.on { color: #4ec98a; }
+.term-diff,
+.term-dismiss,
 .term-stop,
 .term-close {
 	background: none;
@@ -426,6 +442,20 @@ form.hire button:disabled { opacity: 0.55; cursor: default; }
 	cursor: pointer;
 }
 .term-stop:hover { color: #f4685f; border-color: #f4685f; }
+.term-dismiss:hover { color: #f4685f; border-color: #f4685f; }
+.term-diff:hover { color: var(--txt); border-color: var(--c); }
+.term-diff-out {
+	max-height: 34%;
+	overflow: auto;
+	margin: 0;
+	padding: 9px 12px;
+	border-top: 1px solid var(--line);
+	background: var(--panel);
+	font-size: 11.5px;
+	line-height: 1.45;
+	white-space: pre-wrap;
+}
+.term-diff-out[hidden] { display: none; }
 .term-close:hover { color: var(--txt); }
 .term-host { flex: 1; min-height: 0; padding: 6px 8px; }
 .term-host .xterm { height: 100%; }

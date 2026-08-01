@@ -67,7 +67,13 @@ function readSubagents(dir, now) {
  * `ptyBlocks` maps sessionId → blocker label coming from the terminal stream,
  * which is the only place a permission prompt is observable (RFC §3.5).
  */
-export function buildWorld({ db, now = Date.now(), sinceMs, ptyBlocks = new Map() } = {}) {
+export function buildWorld({
+	db,
+	now = Date.now(),
+	sinceMs,
+	ptyBlocks = new Map(),
+	livePtys = null,
+} = {}) {
 	const sessions = listSessions({ sinceMs, now });
 	const managedBySession = new Map();
 	const societies = [];
@@ -99,6 +105,13 @@ export function buildWorld({ db, now = Date.now(), sinceMs, ptyBlocks = new Map(
 		const subagents = readSubagents(sess.subagentsDir, now);
 		const owned = managedBySession.get(sess.sessionId);
 
+		// A manager the app owns, with no live terminal, is an orphan: its
+		// process died with a previous daemon, but its worktree, branch and
+		// transcript all survived. It can be woken with --resume, so it is a
+		// distinct state from `idle` — there is something to do about it.
+		const orphaned =
+			owned && livePtys && owned.manager.state !== 'preparing' && !livePtys.has(owned.manager.id);
+
 		const manager = {
 			id: owned?.manager.id ?? sess.sessionId,
 			sessionId: sess.sessionId,
@@ -107,7 +120,11 @@ export function buildWorld({ db, now = Date.now(), sinceMs, ptyBlocks = new Map(
 			branch: owned?.manager.branch ?? agent.gitBranch ?? null,
 			worktreePath: owned?.manager.worktreePath ?? agent.cwd ?? null,
 			model: agent.model,
-			state: owned?.manager.state === 'preparing' ? 'preparing' : agent.state,
+			state: orphaned
+				? 'orphan'
+				: owned?.manager.state === 'preparing'
+					? 'preparing'
+					: agent.state,
 			action: agent.action,
 			ageMs: agent.ageMs,
 			blocker: agent.blocker,
@@ -165,7 +182,10 @@ export function buildWorld({ db, now = Date.now(), sinceMs, ptyBlocks = new Map(
 }
 
 function countStates(societies) {
-	const c = { total: 0, working: 0, blocked: 0, idle: 0, done: 0, thinking: 0, preparing: 0 };
+	const c = {
+		total: 0, working: 0, blocked: 0, idle: 0,
+		done: 0, thinking: 0, preparing: 0, orphan: 0,
+	};
 	for (const s of societies)
 		for (const m of s.managers) {
 			for (const a of [m, ...m.subagents]) {

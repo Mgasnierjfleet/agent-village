@@ -30,11 +30,11 @@ Taille relative : **S** = quelques fichiers, mécanique · **M** = logique nouve
 | M4 — Sociétés | ✅ clos | 18 |
 | M5 — Workspaces git | ✅ clos | 18 |
 | M6 — Embauche et sessions | ✅ clos | 27 |
-| M7 — Terminal interactif | à faire | |
-| M8 — Blocages et notifications | partiel — le rendu et les notifications sont faits en M3, la détection reste | |
-| M9 — Fin de mission et résilience | à faire | |
+| M7 — Terminal interactif | ✅ clos | 12 (suite séparée) |
+| M8 — Blocages et notifications | ✅ clos | couvert par M1/M6 |
+| M9 — Fin de mission et résilience | ✅ clos | vérifié en conditions réelles |
 
-**121 tests verts.** La garde `MAX_PATH` a été avancée de M5 à M4, parce que `roots.mjs` devait exister pour décider où cloner : le daemon refuse désormais de démarrer si la racine ne laisse pas assez de marge.
+**133 tests verts** (121 dans `npm test`, 12 dans `npm run test:pty` — la suite PTY est séparée parce que node-pty laisse des handles ouverts sous Windows et empêchait le processus de se terminer). La garde `MAX_PATH` a été avancée de M5 à M4, parce que `roots.mjs` devait exister pour décider où cloner : le daemon refuse désormais de démarrer si la racine ne laisse pas assez de marge.
 
 ---
 

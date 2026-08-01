@@ -27,7 +27,7 @@ const MIME = {
 	'.map': 'application/json',
 };
 
-export function createServer({ port, token, onMessage, getWorld }) {
+export function createServer({ port, token, onMessage, getWorld, getBacklog }) {
 	/** @type {Set<import('node:http').ServerResponse>} */
 	const clients = new Set();
 
@@ -46,7 +46,8 @@ export function createServer({ port, token, onMessage, getWorld }) {
 		const refusal = admit(req, { port, token });
 		if (refusal) return send(res, refusal.status, refusal.message);
 
-		if (req.method === 'GET' && p === '/api/stream') return openStream(req, res, clients, getWorld);
+		if (req.method === 'GET' && p === '/api/stream')
+			return openStream(req, res, clients, getWorld, getBacklog);
 		if (req.method === 'GET' && p === '/api/world') {
 			return sendJson(res, 200, getWorld());
 		}
@@ -95,7 +96,7 @@ export function createServer({ port, token, onMessage, getWorld }) {
 	};
 }
 
-function openStream(req, res, clients, getWorld) {
+function openStream(req, res, clients, getWorld, getBacklog) {
 	res.writeHead(200, {
 		'Content-Type': 'text/event-stream; charset=utf-8',
 		'Cache-Control': 'no-cache, no-transform',

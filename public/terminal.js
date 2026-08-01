@@ -29,10 +29,13 @@ export function createTerminalPanel({ send, onClose }) {
 		<header>
 			<span class="term-title"></span>
 			<span class="term-live"></span>
+			<button class="term-diff" type="button" title="ce que ce manager a changé">diff</button>
+			<button class="term-dismiss" type="button" title="supprimer le workspace">congédier</button>
 			<button class="term-stop" type="button" title="arrêter la session">stop</button>
 			<button class="term-close" type="button" title="fermer (la session continue)">×</button>
 		</header>
 		<div class="term-host"></div>
+		<pre class="term-diff-out" hidden></pre>
 		<footer class="term-hint">
 			La session continue quand tu fermes — ce panneau n’est qu’une fenêtre.
 		</footer>`;
@@ -72,6 +75,47 @@ export function createTerminalPanel({ send, onClose }) {
 		}
 	};
 	window.addEventListener('resize', refit);
+
+	const diffOut = el.querySelector('.term-diff-out');
+
+	el.querySelector('.term-diff').addEventListener('click', async () => {
+		if (!current) return;
+		if (!diffOut.hidden) {
+			diffOut.hidden = true;
+			return;
+		}
+		diffOut.hidden = false;
+		diffOut.textContent = 'lecture du diff…';
+		const r = await send({ type: 'manager:summary', managerId: current });
+		if (!r.ok) {
+			diffOut.textContent = r.error ?? 'diff indisponible';
+			return;
+		}
+		diffOut.textContent = [
+			`branche : ${r.branch}`,
+			r.commits.length ? `\ncommits (${r.commits.length}) :\n  ${r.commits.join('\n  ')}` : '\naucun commit',
+			r.stat ? `\n${r.stat}` : '\naucun fichier modifié',
+			r.dirty ? `\n⚠ ${r.dirtyCount} fichier(s) non commités` : '',
+		].join('\n');
+	});
+
+	// Dismissing is the only destructive action here, so the guard is explicit
+	// and the confirmation carries the count of what would be lost.
+	el.querySelector('.term-dismiss').addEventListener('click', async () => {
+		if (!current) return;
+		if (!confirm('Congédier ce manager ?\n\nSon workspace sera supprimé. La branche reste dans le dépôt.')) return;
+		let r = await send({ type: 'manager:dismiss', managerId: current });
+		if (r.needsConfirm) {
+			const what =
+				r.reason === 'dirty'
+					? `${r.count} fichier(s) non commités`
+					: `${r.count} commit(s) non fusionnés`;
+			if (!confirm(`${what} seront définitivement perdus.\n\nConfirmer ?`)) return;
+			r = await send({ type: 'manager:dismiss', managerId: current, force: true });
+		}
+		if (!r.ok) return alert(r.error ?? 'échec');
+		panel.close();
+	});
 
 	el.querySelector('.term-close').addEventListener('click', () => panel.close());
 	el.querySelector('.term-stop').addEventListener('click', () => {

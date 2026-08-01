@@ -259,6 +259,36 @@ export async function hire({ db, pool, ptys, society, mission, root, log = () =>
 	};
 }
 
+/**
+ * Wake an orphan.
+ *
+ * A daemon restart kills every PTY, but the worktree, the branch and the
+ * transcript all survive. `--resume` on the imposed session id picks the
+ * conversation back up exactly where it stopped, which is what makes restarting
+ * the daemon a non-destructive act rather than a loss of work.
+ */
+export async function wakeManager({ db, ptys, managerId }) {
+	const m = db.managers().find((x) => x.id === managerId);
+	if (!m) return { ok: false, error: 'manager inconnu' };
+	if (ptys.has(managerId)) return { ok: false, error: 'cette session tourne déjà' };
+	if (!fs.existsSync(m.worktreePath)) {
+		return { ok: false, error: 'workspace disparu — impossible de reprendre' };
+	}
+
+	const { env } = sanitizedEnv();
+	const spawned = ptys.spawn(managerId, {
+		bin: resolveClaudeBin(),
+		args: ['--resume', m.sessionId, '--permission-mode', 'manual'],
+		cwd: m.worktreePath,
+		env,
+		autoTrust: true,
+	});
+	if (!spawned.ok) return { ok: false, error: spawned.error };
+
+	db.updateManager(managerId, { state: 'thinking', pid: spawned.pid, endedAt: null });
+	return { ok: true, managerId, sessionId: m.sessionId };
+}
+
 /** Stop a manager's session. The workspace and branch are left untouched. */
 export function stopManager({ db, ptys, managerId }) {
 	const m = db.managers().find((x) => x.id === managerId);
