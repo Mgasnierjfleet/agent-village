@@ -34,9 +34,9 @@ Taille relative : **S** = quelques fichiers, mécanique · **M** = logique nouve
 | M8 — Blocages et notifications | ✅ clos | couvert par M1/M6 |
 | M9 — Fin de mission et résilience | ✅ clos | vérifié en conditions réelles |
 
-**146 tests verts** — 123 dans `npm test`, 12 dans `npm run test:pty`, 11 dans `npm --prefix ui test`. La suite PTY est séparée parce que node-pty laisse des handles ouverts sous Windows et empêchait le processus de se terminer.
+**152 tests verts** — 123 dans `npm test`, 12 dans `npm run test:pty`, 17 dans `npm --prefix ui test`. La suite PTY est séparée parce que node-pty laisse des handles ouverts sous Windows et empêchait le processus de se terminer.
 
-Le décompte a bougé quatre fois : **−4 puis +2** au retrait du jeton (quatre tests disparaissent avec lui, deux le remplacent sur `Origin`), **+3** pour les fantômes du pool, **+4** pour le niveau worktree, **+3** pour la casse des chemins.
+Le décompte a bougé cinq fois : **−4 puis +2** au retrait du jeton (quatre tests disparaissent avec lui, deux le remplacent sur `Origin`), **+3** pour les fantômes du pool, **+4** pour le niveau worktree, **+3** pour la casse des chemins, **+6** pour l’historique masqué.
 
 La garde `MAX_PATH` a été avancée de M5 à M4, parce que `roots.mjs` devait exister pour décider où cloner : le daemon refuse désormais de démarrer si la racine ne laisse pas assez de marge.
 
@@ -224,6 +224,16 @@ Quatre tests, dont un qui vérifie que **le niveau de nesting supplémentaire ne
 **La casse de la lettre de lecteur, trouvée en usage réel.** `feature/recurrent2` s'affichait **deux fois** pour un même dépôt : cinq agents sous une carte, deux sous l'autre. Le `cwd` d'un transcript vient du shell qui a lancé la session, donc le même répertoire arrive tantôt en `C:\…`, tantôt en `c:\…`. Comparés comme des chaînes, ce sont deux endroits différents.
 
 Le défaut existait aussi un cran plus bas : `isInside` comparait caractère par caractère alors que les systèmes de fichiers Windows sont insensibles à la casse — une session déclarant `c:\` n'aurait pas été reconnue comme appartenant à une société enregistrée en `C:\`. `canonicalPath()` normalise séparateurs et casse, et n'abaisse la casse que pour les chemins à lettre de lecteur, pour qu'un système POSIX garde la sienne. Vérifié sur les données réelles : 2 cartes → 1, les sept managers réunis.
+
+### Les sessions externes passent derrière un bouton — 2026-07-31
+
+Le RFC §3.2 affichait les sessions lancées hors de l'app en lecture seule, au motif que « les montrer ne coûte rien et le village aurait l'air cassé sans elles ». **C'était vrai tant qu'il n'y avait rien d'autre à l'écran, et faux dès qu'il y a de vrais managers.**
+
+Claude Code écrit un transcript par session, le village en lit **sept jours**. Mesuré sur la machine de l'auteur : `capacitor-hsh` à lui seul apportait **7 personnages** — sept conversations terminées, non pilotables, qui enterraient tout ce qui comptait. Vingt et un transcripts au total sur ce projet, sept dans la fenêtre.
+
+Elles sont donc masquées par défaut, derrière un bouton **« Historique (n) »** qui dit combien il cache. Le choix est mémorisé par navigateur : c'est une préférence, pas un mode à re-choisir à chaque ouverture.
+
+**Le piège évité, et testé :** masquer tout puis annoncer « aucune session récente » enverrait chercher une panne de daemon qui n'existe pas. Un village *filtré* et un village *vide* disent maintenant deux choses différentes.
 
 ### Les fantômes du pool — 2026-07-31
 
