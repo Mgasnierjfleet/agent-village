@@ -44,7 +44,19 @@ Décision du propriétaire du projet, consignée au [RFC §4](./rfc.md#4-alterna
 
 Ce qui change pour la construction : **il faut `npm run build:ui`** avant que la page existe. Le daemon répond 503 avec la commande exacte, et `server.mjs` prévient au démarrage — une page blanche muette serait le pire des échecs.
 
-**Deux façons de lancer, à ne pas confondre.** `npm start` sert le build depuis le daemon sur `7787` : c'est le mode normal. `npm run watch:ui` lance `ng serve` sur `4200` avec rechargement à chaud, et c'est là qu'un piège attend : le serveur de développement ne connaît aucune route `/api`, donc chaque appel partait en **404** — indiscernable d'un problème d'authentification. `ui/proxy.conf.json` renvoie `/api` vers le daemon, en réécrivant `Host` et `Origin` pour satisfaire les deux allowlists. Le daemon doit tourner en parallèle.
+**Le daemon doit tourner dans tous les cas.** C'est lui qui détient l'état ; l'interface n'est qu'une fenêtre. Deux façons de travailler :
+
+| | Commandes | Quand |
+|---|---|---|
+| **Normal** | `npm run build:ui` puis `npm start` | un seul port, `7787`, le daemon sert le build |
+| **Itératif** | `npm start` **et** `npm run watch:ui` | `ng build --watch` reconstruit `dist/`, le daemon le sert — toujours un seul port |
+| **Dev server** | `npm start` **et** `npm --prefix ui start` | `ng serve` sur `4200`, rechargement à chaud, nécessite le proxy |
+
+Attention à `watch:ui` : c'est `ng build --watch`, **pas** `ng serve`. Il ne sert rien, il reconstruit.
+
+**Le piège du serveur de dev, payé une fois.** `ng serve` ne connaît aucune route `/api` : chaque appel répondait **404**, ce qui ressemble à s'y méprendre à un refus d'authentification — le jeton en a été accusé à tort. `ui/proxy.conf.json` renvoie `/api` vers le daemon en réécrivant `Host` et `Origin` pour satisfaire les deux allowlists, et `ng serve` ne relit `angular.json` qu'au démarrage : ajouter le proxy sans relancer ne change rien.
+
+Les trois pannes sont maintenant nommées à l'écran plutôt que rendues par un village vide, parce qu'elles sont visuellement identiques et ont des correctifs opposés : **404** → proxy absent ; **5xx** → daemon éteint ; **403** → `Host`/`Origin` refusés.
 
 Ce qui ne change pas : aucun CDN, transport SSE + POST inchangé, daemon toujours en `.mjs` avec **une seule dépendance de production** (`@lydell/node-pty`). Angular et xterm sont confinés à `ui/`, avec leur propre `package.json` : la frontière est réelle, pas déclarative.
 

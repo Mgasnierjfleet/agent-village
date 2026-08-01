@@ -17,7 +17,16 @@ import type {
   World,
 } from './protocol';
 
-export type LinkState = 'offline' | 'online' | 'retrying' | 'refused';
+export type LinkState =
+  | 'offline'
+  | 'online'
+  | 'retrying'
+  /** Host or Origin rejected: the page was reached under the wrong name. */
+  | 'refused'
+  /** Nothing answered on /api: the dev server has no proxy to the daemon. */
+  | 'no-proxy'
+  /** Something forwarded, nothing answered: the daemon is not running. */
+  | 'no-daemon';
 
 const EMPTY_WORLD: World = {
   now: 0,
@@ -50,30 +59,34 @@ export class VillageService {
    * Open the stream, but only once we know the daemon will talk to us.
    *
    * There is no token any more — the daemon admits on Host and Origin alone.
-   * What can still be refused is reaching the page by some other name than
-   * 127.0.0.1 or localhost, which trips the Host allowlist.
+   * What can still go wrong is worth naming precisely, because every one of
+   * these failures renders as the same thing otherwise: an empty village that
+   * says nothing. EventSource makes that worse by never exposing an HTTP
+   * status — a 403 and a dead daemon both surface as a generic `error` it
+   * retries forever. So one plain fetch goes first and classifies.
    */
   async start(): Promise<void> {
-    if (await this.refused()) {
-      this.link.set('refused');
+    const verdict = await this.probe();
+    if (verdict !== 'ok') {
+      this.link.set(verdict);
       return;
     }
     this.connect();
   }
 
-  /**
-   * EventSource never exposes the HTTP status: a 403 surfaces as a generic
-   * `error` and it retries forever, which is indistinguishable from a daemon
-   * that is simply down. One plain fetch first tells us which it is.
-   */
-  private async refused(): Promise<boolean> {
+  private async probe(): Promise<'ok' | 'refused' | 'no-daemon' | 'no-proxy'> {
+    let r: Response;
     try {
-      const r = await fetch('/api/world');
-      return r.status === 401 || r.status === 403;
+      r = await fetch('/api/world');
     } catch {
-      // Unreachable is a different problem; let the stream report it.
-      return false;
+      return 'no-daemon';
     }
+    if (r.status === 401 || r.status === 403) return 'refused';
+    // Nothing owns this route: the dev server is answering for itself.
+    if (r.status === 404) return 'no-proxy';
+    // Something forwarded and got nothing back.
+    if (r.status >= 500) return 'no-daemon';
+    return 'ok';
   }
 
   private connect(): void {
@@ -128,15 +141,26 @@ export class VillageService {
       } as T;
     }
     /*
-     * A 404 here means the request never reached the daemon at all. It is what
-     * `ng serve` answers when the dev proxy is missing, and it reads exactly
-     * like an auth failure while having nothing to do with one — so it says so.
+     * Two failures that look identical to the user and have opposite fixes.
+     * Both used to surface as a bare status code, which said nothing anybody
+     * could act on — and one of them got blamed on the session token.
+     *
+     *   404 — nothing answered this route. The dev server has no /api of its
+     *         own, so this is a missing proxy.
+     *   5xx — the proxy is there and forwarded, but the daemon did not answer.
+     *         It is not running.
      */
     if (res.status === 404) {
       return {
         ok: false,
         error:
-          "l’API est introuvable — si tu es sur ng serve (port 4200), c’est le proxy qui manque ; sinon utilise le daemon sur 7787",
+          'aucune route /api ici — le proxy du serveur de dev manque. Relance-le pour qu’il relise angular.json.',
+      } as T;
+    }
+    if (res.status >= 500) {
+      return {
+        ok: false,
+        error: 'le daemon ne répond pas — lance « npm start » dans un autre terminal.',
       } as T;
     }
     if (!res.ok) return { ok: false, error: `HTTP ${res.status}` } as T;

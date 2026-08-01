@@ -31,7 +31,7 @@ type NoticeKind = 'ok' | 'err' | 'busy' | '';
       @if (notify.canAsk()) {
         <button id="notify" type="button" (click)="notify.ask()">Activer les notifications</button>
       }
-      <button id="add-toggle" type="button" [disabled]="refused()" (click)="toggleAdd()">
+      <button id="add-toggle" type="button" [disabled]="broken()" (click)="toggleAdd()">
         + Société
       </button>
       <span id="link" title="état du flux" [class]="linkClass()">{{ linkLabel() }}</span>
@@ -53,7 +53,29 @@ type NoticeKind = 'ok' | 'err' | 'busy' | '';
     }
 
     <main id="village">
-      @if (refused()) {
+      @if (link() === 'no-daemon') {
+        <div class="authwall">
+          <h2>Le daemon ne tourne pas</h2>
+          <p>La page est bien servie, mais personne ne répond derrière l’API.</p>
+          <p>Dans un autre terminal :</p>
+          <pre>npm start</pre>
+          <p class="dim">
+            Le daemon détient tout l’état : sans lui la page ne peut rien afficher ni piloter.
+          </p>
+        </div>
+      } @else if (link() === 'no-proxy') {
+        <div class="authwall">
+          <h2>Le serveur de développement n’a pas de proxy</h2>
+          <p>
+            Aucune route <code>/api</code> ne répond ici. <code>ng serve</code> ne lit
+            <code>angular.json</code> qu’au démarrage, donc il faut le relancer pour qu’il prenne
+            <code>proxy.conf.json</code>.
+          </p>
+          <p>Le plus simple reste d’éviter le serveur de dev :</p>
+          <pre>npm run build:ui
+npm start</pre>
+        </div>
+      } @else if (refused()) {
         <div class="authwall">
           <h2>Le daemon refuse cette page</h2>
           <p>
@@ -91,7 +113,10 @@ export class App {
   readonly noticeKind = signal<NoticeKind>('');
 
   readonly societies = computed<Society[]>(() => this.village.world().societies);
+  readonly link = this.village.link;
   readonly refused = computed(() => this.village.link() === 'refused');
+  /** Any state where the page cannot act, so the controls go dead. */
+  readonly broken = computed(() => ['refused', 'no-proxy', 'no-daemon'].includes(this.link()));
 
   readonly linkLabel = computed(() => {
     switch (this.village.link()) {
@@ -101,6 +126,10 @@ export class App {
         return 'reconnexion…';
       case 'refused':
         return 'refusé';
+      case 'no-proxy':
+        return 'pas de proxy';
+      case 'no-daemon':
+        return 'daemon éteint';
       default:
         return 'hors ligne';
     }
