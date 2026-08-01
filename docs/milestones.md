@@ -34,7 +34,7 @@ Taille relative : **S** = quelques fichiers, mécanique · **M** = logique nouve
 | M8 — Blocages et notifications | ✅ clos | couvert par M1/M6 |
 | M9 — Fin de mission et résilience | ✅ clos | vérifié en conditions réelles |
 
-**178 tests verts** — 135 dans `npm test`, 12 dans `npm run test:pty`, 31 dans `npm --prefix ui test`. La suite PTY est séparée parce que node-pty laisse des handles ouverts sous Windows et empêchait le processus de se terminer.
+**194 tests verts** — 135 dans `npm test`, 12 dans `npm run test:pty`, 47 dans `npm --prefix ui test`. La suite PTY est séparée parce que node-pty laisse des handles ouverts sous Windows et empêchait le processus de se terminer.
 
 Le décompte suit les décisions plutôt que la taille du code : il monte quand une règle est encodée, il redescend quand une règle disparaît. Le retrait des sessions externes en a supprimé plus qu’il n’en a ajouté, ce qui est le signe attendu quand un correctif enlève du produit au lieu d’en rajouter.
 
@@ -228,6 +228,18 @@ Quatre tests, dont un qui vérifie que **le niveau de nesting supplémentaire ne
 **La casse de la lettre de lecteur, trouvée en usage réel.** `feature/recurrent2` s'affichait **deux fois** pour un même dépôt : cinq agents sous une carte, deux sous l'autre. Le `cwd` d'un transcript vient du shell qui a lancé la session, donc le même répertoire arrive tantôt en `C:\…`, tantôt en `c:\…`. Comparés comme des chaînes, ce sont deux endroits différents.
 
 Le défaut existait aussi un cran plus bas : `isInside` comparait caractère par caractère alors que les systèmes de fichiers Windows sont insensibles à la casse — une session déclarant `c:\` n'aurait pas été reconnue comme appartenant à une société enregistrée en `C:\`. `canonicalPath()` normalise séparateurs et casse, et n'abaisse la casse que pour les chemins à lettre de lecteur, pour qu'un système POSIX garde la sienne. Vérifié sur les données réelles : 2 cartes → 1, les sept managers réunis.
+
+### Le village devient une carte en pixel art — 2026-08-01
+
+Vue de dessus façon Pokémon, sur `<canvas>`, avec déplacement à la Age of Empires : pousser le pointeur contre un bord fait défiler la carte, et le clic-glisser marche aussi — le défilement par les bords seul est pénible au trackpad.
+
+**Aucun asset.** Les sprites sont écrits en lignes de caractères, un par pixel, et cuits une fois au démarrage dans des canvas hors écran ; chaque image n'est ensuite qu'un `drawImage`. Ça respecte la règle « rien qui ne soit construit par le daemon », et ça évite une planche binaire à garder en phase avec la palette. `imageSmoothingEnabled = false` partout : agrandir du pixel art avec interpolation donne une photo floue de pixel art.
+
+**L'invariant d'animation disparaît.** Il n'y a plus de nœuds DOM à préserver — c'était toute la contrainte qui avait façonné les deux versions précédentes de l'affichage. Ce qui le remplace : **la disposition doit être déterministe.** Le daemon renvoie un monde neuf chaque seconde ; si le placement dépendait d'autre chose que des données, le village se reconfigurerait à 1 Hz. La variation décorative vient d'un hash d'identifiant, jamais d'un aléa. C'est testé.
+
+Correspondance : une société est une **maison** dans un enclos, un worktree une **cabane** étiquetée de sa branche, un manager un personnage devant sa porte, ses sous-agents en éventail à côté. Le mouvement porte l'état comme avant — marche pour `working`, respiration pour `thinking`, saut avec bulle `!` pour `blocked`, estompé pour `idle`/`done`/`orphan`.
+
+Une entrée **Liste** garde l'ancien affichage en cartes : la carte est plus lisible d'un coup d'œil, la liste reste plus dense.
 
 ### Bibliothèque de sous-agents — 2026-08-01
 

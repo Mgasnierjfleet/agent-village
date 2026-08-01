@@ -19,6 +19,7 @@ import { NotifyService } from './notify.service';
 import type { AddSocietyReply, AgentListReply, Manager, Society } from './protocol';
 import { SocietyComponent } from './society';
 import { TerminalComponent } from './terminal';
+import { VillageCanvasComponent } from './village-canvas';
 import { VillageService } from './village.service';
 
 type NoticeKind = 'ok' | 'err' | 'busy' | '';
@@ -26,7 +27,7 @@ type NoticeKind = 'ok' | 'err' | 'busy' | '';
 @Component({
   selector: 'app-root',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [AgentsViewComponent, SocietyComponent, TerminalComponent],
+  imports: [AgentsViewComponent, SocietyComponent, TerminalComponent, VillageCanvasComponent],
   template: `
     <header id="bar">
       <h1>Agent&nbsp;Village</h1>
@@ -66,6 +67,9 @@ type NoticeKind = 'ok' | 'err' | 'busy' | '';
         <button type="button" [class.on]="view() === 'village'" (click)="view.set('village')">
           <span class="sb-icon">🏘</span><span class="sb-label">Village</span>
         </button>
+        <button type="button" [class.on]="view() === 'list'" (click)="view.set('list')">
+          <span class="sb-icon">▤</span><span class="sb-label">Liste</span>
+        </button>
         <button type="button" [class.on]="view() === 'agents'" (click)="view.set('agents')">
           <span class="sb-icon">👥</span><span class="sb-label">Sous-agents</span>
         </button>
@@ -73,6 +77,9 @@ type NoticeKind = 'ok' | 'err' | 'busy' | '';
 
       @if (view() === 'agents') {
         <app-agents-view />
+      } @else if (view() === 'village' && !broken()) {
+        <!-- The map replaces the cards; the list view keeps the dense read. -->
+        <app-village-canvas [societies]="societies()" (managerClick)="onManagerClick($event)" />
       } @else {
         <main id="village">
       @if (link() === 'no-daemon') {
@@ -135,7 +142,7 @@ export class App {
   protected readonly notify = inject(NotifyService);
   private readonly terminal = viewChild.required(TerminalComponent);
 
-  readonly view = signal<'village' | 'agents'>('village');
+  readonly view = signal<'village' | 'list' | 'agents'>('village');
 
   /** Template names offered when hiring; loaded once, refreshed on view. */
   readonly agentNames = signal<string[]>([]);
