@@ -7,7 +7,6 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { openDb, HOME } from '../store/db.mjs';
 import { createServer } from './http.mjs';
-import { loadOrCreateToken } from './security.mjs';
 import { buildWorld, worldFingerprint } from '../model/world.mjs';
 import { addSociety, removeSociety } from '../model/societies.mjs';
 import { resolveShortRoot, checkPathBudget } from '../git/roots.mjs';
@@ -56,7 +55,6 @@ export async function start({ port = DEFAULT_PORT, sinceMs } = {}) {
 	const budget = checkPathBudget(root);
 	if (!budget.ok) throw new Error(budget.message);
 
-	const token = loadOrCreateToken(HOME);
 	const db = openDb();
 
 	/** sessionId → blocker label observed on the terminal stream. */
@@ -95,7 +93,6 @@ export async function start({ port = DEFAULT_PORT, sinceMs } = {}) {
 
 	const http = createServer({
 		port,
-		token,
 		getWorld: () => world,
 		getBacklog: () => backlog(world),
 		onMessage: (msg) =>
@@ -126,7 +123,7 @@ export async function start({ port = DEFAULT_PORT, sinceMs } = {}) {
 	}, TICK_MS);
 	tick.unref?.();
 
-	const url = `http://127.0.0.1:${port}/?token=${token}`;
+	const url = `http://127.0.0.1:${port}/`;
 	// Adopt what a previous run already prepared before building anything new:
 	// the pool is in-memory, and without this every restart silently paid for
 	// another full dependency install.
@@ -177,7 +174,7 @@ export async function start({ port = DEFAULT_PORT, sinceMs } = {}) {
 		});
 	}
 
-	return { url, port, token, db, http, root, ptys, pool, reaper, shutdown, getWorld: () => world, ptyBlocks };
+	return { url, port, db, http, root, ptys, pool, reaper, shutdown, getWorld: () => world, ptyBlocks };
 }
 
 /**
@@ -335,10 +332,14 @@ export async function stop({ timeoutMs = 8000 } = {}) {
 	// database close.
 	let asked = false;
 	try {
-		const token = fs.readFileSync(path.join(HOME, 'token'), 'utf8').trim();
-		const res = await fetch(`http://127.0.0.1:${lock.port}/api/send?token=${token}`, {
+		const res = await fetch(`http://127.0.0.1:${lock.port}/api/send`, {
 			method: 'POST',
-			headers: { 'content-type': 'application/json' },
+			// A write, so Origin is required — and this caller is not a browser,
+			// which is exactly the gap the removed token used to cover.
+			headers: {
+				'content-type': 'application/json',
+				origin: `http://127.0.0.1:${lock.port}`,
+			},
 			body: JSON.stringify({ type: 'daemon:stop' }),
 			signal: AbortSignal.timeout(3000),
 		});

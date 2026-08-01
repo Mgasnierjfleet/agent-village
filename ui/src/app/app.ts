@@ -31,7 +31,7 @@ type NoticeKind = 'ok' | 'err' | 'busy' | '';
       @if (notify.canAsk()) {
         <button id="notify" type="button" (click)="notify.ask()">Activer les notifications</button>
       }
-      <button id="add-toggle" type="button" [disabled]="unauthenticated()" (click)="toggleAdd()">
+      <button id="add-toggle" type="button" [disabled]="refused()" (click)="toggleAdd()">
         + Société
       </button>
       <span id="link" title="état du flux" [class]="linkClass()">{{ linkLabel() }}</span>
@@ -53,16 +53,15 @@ type NoticeKind = 'ok' | 'err' | 'busy' | '';
     }
 
     <main id="village">
-      @if (unauthenticated()) {
+      @if (refused()) {
         <div class="authwall">
-          <h2>Jeton manquant ou invalide</h2>
+          <h2>Le daemon refuse cette page</h2>
           <p>
-            Cette page se charge sans jeton, mais l’API le refuse — d’où un village vide et des
-            actions sans effet.
+            Il n’y a pas de jeton à fournir : le daemon n’accepte que les requêtes venant de
+            <code>127.0.0.1</code> ou <code>localhost</code>, et celle-ci arrive sous un autre nom.
           </p>
-          <p>Récupère l’URL complète :</p>
+          <p>Ouvre plutôt :</p>
           <pre>node server.mjs url</pre>
-          <p class="dim">Le jeton est aussi lisible dans <code>~/.agent-village/token</code>.</p>
         </div>
       } @else if (!societies().length) {
         <p class="empty">Aucune session récente. Lance Claude Code quelque part.</p>
@@ -92,7 +91,7 @@ export class App {
   readonly noticeKind = signal<NoticeKind>('');
 
   readonly societies = computed<Society[]>(() => this.village.world().societies);
-  readonly unauthenticated = computed(() => this.village.link() === 'unauthenticated');
+  readonly refused = computed(() => this.village.link() === 'refused');
 
   readonly linkLabel = computed(() => {
     switch (this.village.link()) {
@@ -100,8 +99,8 @@ export class App {
         return 'en ligne';
       case 'retrying':
         return 'reconnexion…';
-      case 'unauthenticated':
-        return 'non authentifié';
+      case 'refused':
+        return 'refusé';
       default:
         return 'hors ligne';
     }

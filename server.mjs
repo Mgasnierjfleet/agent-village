@@ -4,15 +4,12 @@
  *
  *   agent-village start [--port N]   run the daemon in the foreground
  *   agent-village status             is one running?
- *   agent-village url                print the URL, token included
+ *   agent-village url                print the URL
  *   agent-village stop               stop it
  */
-import fs from 'node:fs';
-import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { start, stop, status, DEFAULT_PORT } from './src/daemon/daemon.mjs';
 import { frontendBuilt } from './src/daemon/http.mjs';
-import { HOME } from './src/store/db.mjs';
 
 /** Open a URL in the default browser, best effort — never fatal. */
 function openBrowser(url) {
@@ -48,10 +45,7 @@ switch (cmd) {
 					"⚠ interface non construite — lance « npm run build:ui », puis recharge la page.\n\n",
 				);
 			}
-			process.stdout.write('Ctrl+C pour arrêter. Le jeton est dans ~/.agent-village/token\n');
-			// Open the browser ourselves: the token exists to stop other local
-			// processes driving the daemon, but making the user paste 64
-			// characters was friction with no security value.
+			process.stdout.write('Ctrl+C pour arrêter.\n');
 			if (!argv.includes('--no-open')) openBrowser(d.url);
 		} catch (e) {
 			process.stderr.write(`${e.message}\n`);
@@ -68,18 +62,8 @@ switch (cmd) {
 		break;
 	}
 	case 'url': {
-		// The page loads without a token but the API refuses one, so a
-		// tokenless URL yields a silent, empty village. This command exists so
-		// recovering the real URL is never a treasure hunt.
 		const s = status();
-		let token = '';
-		try {
-			token = fs.readFileSync(path.join(HOME, 'token'), 'utf8').trim();
-		} catch {
-			process.stderr.write('aucun jeton — démarre le daemon une première fois\n');
-			process.exit(1);
-		}
-		process.stdout.write(`http://127.0.0.1:${s.port ?? port}/?token=${token}\n`);
+		process.stdout.write(`http://127.0.0.1:${s.port ?? port}/\n`);
 		if (!s.running) process.stderr.write('(le daemon n’est pas démarré)\n');
 		break;
 	}

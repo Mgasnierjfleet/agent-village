@@ -5,14 +5,7 @@ import path from 'node:path';
 import os from 'node:os';
 import net from 'node:net';
 
-import {
-	isAllowedHost,
-	isAllowedOrigin,
-	tokenMatches,
-	loadOrCreateToken,
-	isInside,
-	admit,
-} from '../src/daemon/security.mjs';
+import { isAllowedHost, isAllowedOrigin, isInside, admit } from '../src/daemon/security.mjs';
 import { openDb } from '../src/store/db.mjs';
 import { createServer } from '../src/daemon/http.mjs';
 import { buildWorld, colorFor, prettyProjectName, worldFingerprint } from '../src/model/world.mjs';
@@ -53,53 +46,55 @@ test('an absent Origin is tolerated — browsers omit it on same-origin GET', ()
 	assert.equal(isAllowedOrigin(undefined, PORT, { required: true }), false, 'opt-in still works');
 });
 
-// ------------------------------------------------------------------- tokens
+// ------------------------------------------------------------------ admission
 
-test('token comparison rejects mismatches and differing lengths', () => {
-	assert.ok(tokenMatches('abc', 'abc'));
-	assert.equal(tokenMatches('abc', 'abd'), false);
-	assert.equal(tokenMatches('abc', 'abcd'), false);
-	assert.equal(tokenMatches('', ''), true);
-	assert.equal(tokenMatches(null, 'abc'), false);
-});
-
-test('the token is created once and reused', () => {
-	const dir = scratch();
-	const a = loadOrCreateToken(dir);
-	const b = loadOrCreateToken(dir);
-	assert.equal(a, b);
-	assert.ok(a.length >= 32);
-});
-
-test('admit refuses on host, then origin, then token', () => {
-	const base = { port: PORT, token: 'tok' };
-	const req = (headers, url = '/api/world') => ({ headers, url });
+test('admit refuses on host first, then origin', () => {
+	const base = { port: PORT };
+	const req = (headers, method = 'GET') => ({ headers, method, url: '/api/world' });
 	assert.equal(admit(req({ host: 'evil.com' }), base).status, 403);
 	assert.equal(
 		admit(req({ host: `127.0.0.1:${PORT}`, origin: 'https://evil.com' }), base).status,
 		403,
 	);
 	assert.equal(
-		admit(req({ host: `127.0.0.1:${PORT}`, origin: `http://127.0.0.1:${PORT}` }), base).status,
-		401,
-	);
-	assert.equal(
-		admit(
-			req({ host: `127.0.0.1:${PORT}`, origin: `http://127.0.0.1:${PORT}` }, '/api/world?token=tok'),
-			base,
-		),
+		admit(req({ host: `127.0.0.1:${PORT}`, origin: `http://127.0.0.1:${PORT}` }), base),
 		null,
 	);
 });
 
 test('admit accepts the exact request a browser makes: no Origin at all', () => {
-	// The regression that shipped: this is what Chrome sends for a same-origin
-	// GET, and it was answered with 403 for the entire life of the daemon.
+	// The regression that shipped once: this is what Chrome sends for a
+	// same-origin GET, and it was answered with 403 for the daemon's whole life.
 	assert.equal(
-		admit({ headers: { host: `127.0.0.1:${PORT}` }, url: '/api/world?token=tok' }, {
-			port: PORT,
-			token: 'tok',
-		}),
+		admit({ headers: { host: `127.0.0.1:${PORT}` }, method: 'GET', url: '/api/world' }, { port: PORT }),
+		null,
+	);
+});
+
+/*
+ * With the session token gone, this is what replaces it. A hostile page can
+ * send a form POST without Origin — it cannot read the reply, but a hire or a
+ * removal is damaging for its side effect alone. Requiring Origin on writes
+ * costs the real page nothing, because browsers attach it to every method
+ * other than GET and HEAD.
+ */
+test('a write without Origin is refused, a read without Origin is not', () => {
+	const host = { host: `127.0.0.1:${PORT}` };
+	assert.equal(admit({ headers: host, method: 'GET', url: '/api/world' }, { port: PORT }), null);
+	assert.equal(
+		admit({ headers: host, method: 'POST', url: '/api/send' }, { port: PORT }).status,
+		403,
+		'a POST must prove its origin',
+	);
+	assert.equal(
+		admit(
+			{
+				headers: { ...host, origin: `http://127.0.0.1:${PORT}` },
+				method: 'POST',
+				url: '/api/send',
+			},
+			{ port: PORT },
+		),
 		null,
 	);
 });
@@ -184,25 +179,22 @@ test('project names fall back to the slug tail without a cwd', () => {
 // ----------------------------------------------------------------- http layer
 
 async function withServer(fn) {
-	const token = 'test-token-0123456789abcdef';
 	const srv = createServer({
 		port: PORT,
-		token,
 		getWorld: () => ({ now: 1, societies: [], counts: { total: 0 } }),
 		onMessage: (m) => ({ echo: m?.type ?? null }),
 	});
 	await srv.listen();
 	try {
-		await fn({ srv, token, base: `http://127.0.0.1:${PORT}` });
+		await fn({ srv, base: `http://127.0.0.1:${PORT}` });
 	} finally {
 		await srv.close();
 	}
 }
 
-const good = (token) => ({
+const good = () => ({
 	host: `127.0.0.1:${PORT}`,
 	origin: `http://127.0.0.1:${PORT}`,
-	'x-av-token': token,
 });
 
 /**
@@ -231,12 +223,12 @@ function rawRequest({ host, extra = [] }) {
 }
 
 test('the API refuses a forged Host — the DNS rebinding defence', async () => {
-	await withServer(async ({ token }) => {
+	await withServer(async () => {
 		// The socket is genuinely loopback; only the Host header is hostile.
 		assert.equal(
 			await rawRequest({
 				host: 'evil.example.com',
-				extra: [`Origin: http://127.0.0.1:${PORT}`, `X-Av-Token: ${token}`],
+				extra: [`Origin: http://127.0.0.1:${PORT}`],
 			}),
 			403,
 		);
@@ -245,7 +237,7 @@ test('the API refuses a forged Host — the DNS rebinding defence', async () => 
 		assert.equal(
 			await rawRequest({
 				host: `127.0.0.1:${PORT}`,
-				extra: [`Origin: http://127.0.0.1:${PORT}`, `X-Av-Token: ${token}`],
+				extra: [`Origin: http://127.0.0.1:${PORT}`],
 			}),
 			200,
 		);
@@ -256,55 +248,58 @@ test('a same-origin GET carries no Origin at all — and must be accepted', asyn
 	// Faithful reproduction of what Chrome sends. Every fetch()-based test in
 	// this file attaches an Origin header, which is why they all passed while
 	// the real page got 403 on every single call.
-	await withServer(async ({ token }) => {
-		assert.equal(
-			await rawRequest({ host: `127.0.0.1:${PORT}`, extra: [`X-Av-Token: ${token}`] }),
-			200,
-		);
+	await withServer(async () => {
+		assert.equal(await rawRequest({ host: `127.0.0.1:${PORT}` }), 200);
 	});
 });
 
 test('a cross-origin GET is still refused — there the browser does send Origin', async () => {
-	await withServer(async ({ token }) => {
+	await withServer(async () => {
 		assert.equal(
 			await rawRequest({
 				host: `127.0.0.1:${PORT}`,
-				extra: ['Origin: https://evil.example.com', `X-Av-Token: ${token}`],
+				extra: ['Origin: https://evil.example.com'],
 			}),
 			403,
 		);
 	});
 });
 
-test('no Origin does not excuse a missing token', async () => {
-	await withServer(async () => {
-		assert.equal(await rawRequest({ host: `127.0.0.1:${PORT}` }), 401);
-	});
-});
-
 test('the API refuses a foreign Origin', async () => {
-	await withServer(async ({ base, token }) => {
+	await withServer(async ({ base }) => {
 		const r = await fetch(`${base}/api/world`, {
-			headers: { ...good(token), origin: 'https://evil.example.com' },
+			headers: { ...good(), origin: 'https://evil.example.com' },
 		});
 		assert.equal(r.status, 403);
 	});
 });
 
-test('the API refuses a missing or wrong token', async () => {
-	await withServer(async ({ base, token }) => {
-		const noTok = await fetch(`${base}/api/world`, {
-			headers: { host: `127.0.0.1:${PORT}`, origin: `http://127.0.0.1:${PORT}` },
+/*
+ * What now stands where the session token stood. A POST that carries no Origin
+ * is a forged simple request: it cannot read the reply, but `manager:hire` or
+ * `society:remove` would already have happened by then.
+ */
+test('a POST without Origin is refused, while the same POST with one is not', async () => {
+	await withServer(async ({ base }) => {
+		const forged = await fetch(`${base}/api/send`, {
+			method: 'POST',
+			headers: { host: `127.0.0.1:${PORT}`, 'content-type': 'application/json' },
+			body: JSON.stringify({ type: 'ping' }),
 		});
-		assert.equal(noTok.status, 401);
-		const bad = await fetch(`${base}/api/world`, { headers: { ...good(token), 'x-av-token': 'x' } });
-		assert.equal(bad.status, 401);
+		assert.equal(forged.status, 403);
+
+		const honest = await fetch(`${base}/api/send`, {
+			method: 'POST',
+			headers: { ...good(), 'content-type': 'application/json' },
+			body: JSON.stringify({ type: 'ping' }),
+		});
+		assert.equal(honest.status, 200);
 	});
 });
 
 test('a properly authorised call succeeds', async () => {
-	await withServer(async ({ base, token }) => {
-		const r = await fetch(`${base}/api/world`, { headers: good(token) });
+	await withServer(async ({ base }) => {
+		const r = await fetch(`${base}/api/world`, { headers: good() });
 		assert.equal(r.status, 200);
 		const body = await r.json();
 		assert.ok(Array.isArray(body.societies));
@@ -312,10 +307,10 @@ test('a properly authorised call succeeds', async () => {
 });
 
 test('POST /api/send reaches the handler', async () => {
-	await withServer(async ({ base, token }) => {
+	await withServer(async ({ base }) => {
 		const r = await fetch(`${base}/api/send`, {
 			method: 'POST',
-			headers: { ...good(token), 'content-type': 'application/json' },
+			headers: { ...good(), 'content-type': 'application/json' },
 			body: JSON.stringify({ type: 'ping' }),
 		});
 		assert.deepEqual(await r.json(), { echo: 'ping' });
@@ -336,9 +331,9 @@ test('static assets are served, and traversal is refused', async () => {
 });
 
 test('the SSE stream opens with a world event and broadcasts', async () => {
-	await withServer(async ({ srv, base, token }) => {
+	await withServer(async ({ srv, base }) => {
 		const ac = new AbortController();
-		const res = await fetch(`${base}/api/stream`, { headers: good(token), signal: ac.signal });
+		const res = await fetch(`${base}/api/stream`, { headers: good(), signal: ac.signal });
 		assert.equal(res.status, 200);
 		const reader = res.body.getReader();
 		const first = new TextDecoder().decode((await reader.read()).value);

@@ -477,7 +477,19 @@ Trois défenses cumulées :
 
 1. Écoute sur `127.0.0.1` exclusivement, jamais `0.0.0.0`.
 2. **Validation des en-têtes `Origin` et `Host`** sur toute requête HTTP et sur la poignée de main WebSocket. Tout `Host` qui n'est pas `127.0.0.1:<port>` est rejeté — c'est ce qui bloque le rebinding DNS.
-3. **Jeton de session** généré au démarrage du daemon, écrit dans `~/.agent-village/token` (permissions restreintes) et injecté dans l'URL affichée au lancement. Toute connexion WebSocket sans jeton valide est fermée.
+3. ~~**Jeton de session** généré au démarrage du daemon, écrit dans `~/.agent-village/token` (permissions restreintes) et injecté dans l'URL affichée au lancement.~~ **Retiré — voir l'amendement ci-dessous.**
+
+### Amendement — le jeton de session est retiré (2026-07-31)
+
+**Décision du propriétaire du projet.** Le jeton a été supprimé : plus de `~/.agent-village/token`, plus de `?token=` dans l'URL, plus de mur d'authentification.
+
+**Contexte, parce qu'il change la lecture.** Le jeton a été mis en cause à la suite d'un `HTTP 404` en ajoutant un dossier local. Ce n'était pas lui : la page tournait sur `ng serve` (port 4200), dont le serveur de développement ne connaissait aucune route `/api`. Un refus de jeton aurait donné 401 ou 403 ; 404 signifiait que la requête n'atteignait jamais le daemon. La vraie correction est le proxy de développement (`ui/proxy.conf.json`), ajouté au même moment. Le retrait du jeton est donc une décision distincte, prise en connaissance de cause.
+
+**Ce qui remplace le jeton.** `Origin` devient **obligatoire sur toute requête qui modifie l'état**, et reste facultatif en lecture. C'est exact et sans friction : la spécification Fetch impose `Origin` à toute méthode autre que `GET` et `HEAD`, donc la page réelle le fournit toujours sur un POST — alors qu'elle ne le fournit jamais sur un GET de même origine, ce qui était le piège de la régression précédente.
+
+Sont donc toujours couverts, et testés : le rebinding DNS (allowlist `Host`), le `fetch`/XHR d'une page hostile (le navigateur attache `Origin`, refusé), et le POST de formulaire forgé — qui ne peut pas lire la réponse mais dont l'effet de bord seul suffirait à déclencher une embauche ou une suppression.
+
+**Ce qui n'est plus couvert, et c'est réel.** N'importe quel **autre processus de la machine** peut désormais piloter le daemon intégralement : embaucher des agents, lire les transcripts, supprimer des workspaces. Un `postinstall` npm malveillant suffit. Les en-têtes se forgent trivialement hors d'un navigateur, et le jeton était la seule chose qui s'y opposait. C'est le prix assumé de la décision, consigné ici pour qu'il ne resurgisse pas comme une surprise.
 
 **Chemins.** Les points d'entrée qui acceptent un chemin (lecture d'un transcript, diff d'un worktree) résolvent le chemin et vérifient qu'il est bien sous `~/.claude/projects` ou sous la racine des worktrees. Aucune concaténation directe.
 

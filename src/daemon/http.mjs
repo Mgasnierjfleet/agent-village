@@ -39,7 +39,7 @@ const MIME = {
 	'.map': 'application/json',
 };
 
-export function createServer({ port, token, onMessage, getWorld, getBacklog }) {
+export function createServer({ port, onMessage, getWorld, getBacklog }) {
 	/** @type {Set<import('node:http').ServerResponse>} */
 	const clients = new Set();
 
@@ -47,15 +47,15 @@ export function createServer({ port, token, onMessage, getWorld, getBacklog }) {
 		const url = new URL(req.url ?? '/', `http://127.0.0.1:${port}`);
 		const p = url.pathname;
 
-		// Static assets: a navigation, so Origin is legitimately absent and no
-		// token is carried. The Host check still applies.
+		// Static assets: a navigation, so Origin is legitimately absent. The
+		// Host check still applies.
 		if (req.method === 'GET' && !p.startsWith('/api/')) {
-			const refusal = admit(req, { port, token, requireToken: false, requireOrigin: false });
+			const refusal = admit(req, { port, requireOrigin: false });
 			if (refusal) return send(res, refusal.status, refusal.message);
 			return serveStatic(p, req, res);
 		}
 
-		const refusal = admit(req, { port, token });
+		const refusal = admit(req, { port });
 		if (refusal) return send(res, refusal.status, refusal.message);
 
 		if (req.method === 'GET' && p === '/api/stream')

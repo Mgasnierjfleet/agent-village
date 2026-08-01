@@ -17,7 +17,7 @@ import type {
   World,
 } from './protocol';
 
-export type LinkState = 'offline' | 'online' | 'retrying' | 'unauthenticated';
+export type LinkState = 'offline' | 'online' | 'retrying' | 'refused';
 
 const EMPTY_WORLD: World = {
   now: 0,
@@ -44,46 +44,31 @@ export class VillageService {
   readonly alert$ = new Subject<AlertEvent>();
   readonly backlog$ = new Subject<BacklogEvent>();
 
-  private readonly token: string;
   private source: EventSource | null = null;
 
-  constructor() {
-    /*
-     * The page is served without a token — it must be, since the browser
-     * navigates to it before it can prove anything. Only the API is guarded.
-     * That asymmetry used to produce a fully rendered interface that silently
-     * did nothing: empty village, no error, 401 on the first click.
-     *
-     * So the token is kept for the tab, stripped from the address bar once
-     * stored (it has no business in history or in a screenshot), and its
-     * absence is reported loudly rather than left to look like an empty
-     * village.
-     */
-    const fromUrl = new URLSearchParams(location.search).get('token');
-    if (fromUrl) {
-      sessionStorage.setItem('av-token', fromUrl);
-      history.replaceState(null, '', location.pathname);
-    }
-    this.token = fromUrl ?? sessionStorage.getItem('av-token') ?? '';
-  }
-
-  /** Open the stream, but only once we know the token is good. */
+  /**
+   * Open the stream, but only once we know the daemon will talk to us.
+   *
+   * There is no token any more — the daemon admits on Host and Origin alone.
+   * What can still be refused is reaching the page by some other name than
+   * 127.0.0.1 or localhost, which trips the Host allowlist.
+   */
   async start(): Promise<void> {
-    if (await this.credentialsRejected()) {
-      this.link.set('unauthenticated');
+    if (await this.refused()) {
+      this.link.set('refused');
       return;
     }
     this.connect();
   }
 
   /**
-   * EventSource never exposes the HTTP status: a 401 surfaces as a generic
+   * EventSource never exposes the HTTP status: a 403 surfaces as a generic
    * `error` and it retries forever, which is indistinguishable from a daemon
    * that is simply down. One plain fetch first tells us which it is.
    */
-  private async credentialsRejected(): Promise<boolean> {
+  private async refused(): Promise<boolean> {
     try {
-      const r = await fetch(`/api/world?token=${encodeURIComponent(this.token)}`);
+      const r = await fetch('/api/world');
       return r.status === 401 || r.status === 403;
     } catch {
       // Unreachable is a different problem; let the stream report it.
@@ -92,7 +77,7 @@ export class VillageService {
   }
 
   private connect(): void {
-    const es = new EventSource(`/api/stream?token=${encodeURIComponent(this.token)}`);
+    const es = new EventSource('/api/stream');
     this.source = es;
 
     es.addEventListener('open', () => this.link.set('online'));
@@ -121,11 +106,11 @@ export class VillageService {
     es.addEventListener('error', () => this.link.set('retrying'));
   }
 
-  /** Every action goes through here, so the token is attached in one place. */
+  /** Every action goes through here, so the transport lives in one place. */
   async send<T extends Reply = Reply>(message: OutboundMessage): Promise<T> {
     let res: Response;
     try {
-      res = await fetch(`/api/send?token=${encodeURIComponent(this.token)}`, {
+      res = await fetch('/api/send', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify(message),
@@ -135,11 +120,23 @@ export class VillageService {
     }
 
     if (res.status === 401 || res.status === 403) {
-      // "HTTP 401" tells the user nothing they can act on.
-      this.link.set('unauthenticated');
+      // "HTTP 403" tells the user nothing they can act on.
+      this.link.set('refused');
       return {
         ok: false,
-        error: 'jeton invalide — rouvre la page via « node server.mjs url »',
+        error: 'requête refusée — ouvre la page sur http://127.0.0.1:7787/',
+      } as T;
+    }
+    /*
+     * A 404 here means the request never reached the daemon at all. It is what
+     * `ng serve` answers when the dev proxy is missing, and it reads exactly
+     * like an auth failure while having nothing to do with one — so it says so.
+     */
+    if (res.status === 404) {
+      return {
+        ok: false,
+        error:
+          "l’API est introuvable — si tu es sur ng serve (port 4200), c’est le proxy qui manque ; sinon utilise le daemon sur 7787",
       } as T;
     }
     if (!res.ok) return { ok: false, error: `HTTP ${res.status}` } as T;

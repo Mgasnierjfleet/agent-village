@@ -34,7 +34,7 @@ Taille relative : **S** = quelques fichiers, mécanique · **M** = logique nouve
 | M8 — Blocages et notifications | ✅ clos | couvert par M1/M6 |
 | M9 — Fin de mission et résilience | ✅ clos | vérifié en conditions réelles |
 
-**138 tests verts** — 121 dans `npm test`, 12 dans `npm run test:pty`, 5 dans `npm --prefix ui test`. La suite PTY est séparée parce que node-pty laisse des handles ouverts sous Windows et empêchait le processus de se terminer.
+**136 tests verts** — 119 dans `npm test`, 12 dans `npm run test:pty`, 5 dans `npm --prefix ui test`. La suite PTY est séparée parce que node-pty laisse des handles ouverts sous Windows et empêchait le processus de se terminer. Le décompte baisse de 138 à 136 avec le retrait du jeton : quatre tests disparaissent avec lui, deux le remplacent sur `Origin`.
 
 La garde `MAX_PATH` a été avancée de M5 à M4, parce que `roots.mjs` devait exister pour décider où cloner : le daemon refuse désormais de démarrer si la racine ne laisse pas assez de marge.
 
@@ -43,6 +43,8 @@ La garde `MAX_PATH` a été avancée de M5 à M4, parce que `roots.mjs` devait e
 Décision du propriétaire du projet, consignée au [RFC §4](./rfc.md#4-alternatives-écartées). `public/` disparaît au profit d'une application Angular 21 en TypeScript dans `ui/`, servie depuis `ui/dist/`.
 
 Ce qui change pour la construction : **il faut `npm run build:ui`** avant que la page existe. Le daemon répond 503 avec la commande exacte, et `server.mjs` prévient au démarrage — une page blanche muette serait le pire des échecs.
+
+**Deux façons de lancer, à ne pas confondre.** `npm start` sert le build depuis le daemon sur `7787` : c'est le mode normal. `npm run watch:ui` lance `ng serve` sur `4200` avec rechargement à chaud, et c'est là qu'un piège attend : le serveur de développement ne connaît aucune route `/api`, donc chaque appel partait en **404** — indiscernable d'un problème d'authentification. `ui/proxy.conf.json` renvoie `/api` vers le daemon, en réécrivant `Host` et `Origin` pour satisfaire les deux allowlists. Le daemon doit tourner en parallèle.
 
 Ce qui ne change pas : aucun CDN, transport SSE + POST inchangé, daemon toujours en `.mjs` avec **une seule dépendance de production** (`@lydell/node-pty`). Angular et xterm sont confinés à `ui/`, avec leur propre `package.json` : la frontière est réelle, pas déclarative.
 
@@ -157,14 +159,14 @@ Le daemon devient un processus réel qui écoute. **Les gardes de sécurité son
 - [ ] `src/store/db.mjs` — `node:sqlite`, schéma `societies` + `managers` du RFC §3.8, suppression de l'`ExperimentalWarning`.
 - [ ] `src/daemon/daemon.mjs` — CLI `start` / `stop` / `status`, verrou par fichier PID dans `~/.agent-village/`, refus si un daemon vit déjà.
 - [ ] `src/daemon/http.mjs` — écoute sur `127.0.0.1` **exclusivement**, jamais `0.0.0.0`. Vérifier par un test qui tente une connexion depuis une autre interface.
-- [ ] **Validation `Origin` et `Host`** sur toute requête HTTP et sur la poignée de main WebSocket. Tout `Host` autre que `127.0.0.1:<port>` est rejeté.
-- [ ] **Jeton de session** généré au démarrage, écrit dans `~/.agent-village/token` en permissions restreintes, exigé à la connexion WebSocket.
+- [ ] **Validation `Origin` et `Host`** sur toute requête HTTP et sur la poignée de main WebSocket. Tout `Host` autre que `127.0.0.1:<port>` est rejeté. `Origin` est **exigé sur toute écriture**, facultatif en lecture — c'est ce qui remplace le jeton retiré.
+- [x] ~~**Jeton de session** généré au démarrage, écrit dans `~/.agent-village/token` en permissions restreintes.~~ **Retiré sur décision du propriétaire** ([RFC §7](./rfc.md#7-sécurité)). Le compromis y est écrit : les vecteurs passant par le navigateur restent couverts, mais tout autre processus de la machine peut désormais piloter le daemon.
 - [ ] `src/claude/watcher.mjs` — sondage des mtimes à 1 Hz. Pas de `fs.watch` récursif (§4).
 - [ ] `src/daemon/protocol.mjs` — `world` à la connexion, `patch` si et seulement si l'état sérialisé a changé.
 - [ ] Test : un client WebSocket reçoit `world` puis des `patch` quand une session externe évolue.
-- [ ] Test : connexion refusée sans jeton ; refusée avec un `Host` étranger.
+- [ ] Test : écriture refusée sans `Origin` ; refusée avec un `Host` étranger.
 
-**Acceptation :** `agent-village start` puis `status` répond ; un client autorisé reçoit l'état des sessions Claude Code réellement en cours sur la machine ; un client sans jeton ou avec un `Host` forgé est fermé. `stop` ne laisse ni processus ni verrou.
+**Acceptation :** `agent-village start` puis `status` répond ; un client autorisé reçoit l'état des sessions Claude Code réellement en cours sur la machine ; une écriture sans `Origin`, ou une requête au `Host` forgé, est refusée. `stop` ne laisse ni processus ni verrou.
 
 ---
 
