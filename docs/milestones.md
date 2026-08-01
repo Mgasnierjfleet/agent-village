@@ -44,15 +44,23 @@ Décision du propriétaire du projet, consignée au [RFC §4](./rfc.md#4-alterna
 
 Ce qui change pour la construction : **il faut `npm run build:ui`** avant que la page existe. Le daemon répond 503 avec la commande exacte, et `server.mjs` prévient au démarrage — une page blanche muette serait le pire des échecs.
 
-**Le daemon doit tourner dans tous les cas.** C'est lui qui détient l'état ; l'interface n'est qu'une fenêtre. Deux façons de travailler :
+**Une seule commande.** `npm start` lance `tools/dev.mjs`, qui construit l'interface, attend la fin du premier build, démarre le daemon, ouvre le navigateur — et surtout **redescend les deux ensemble**. Le daemon tourne dans le processus de l'orchestrateur ; le build est un enfant qu'il tue explicitement.
 
-| | Commandes | Quand |
+| | Commande | Quand |
 |---|---|---|
-| **Normal** | `npm run build:ui` puis `npm start` | un seul port, `7787`, le daemon sert le build |
-| **Itératif** | `npm start` **et** `npm run watch:ui` | `ng build --watch` reconstruit `dist/`, le daemon le sert — toujours un seul port |
-| **Dev server** | `npm start` **et** `npm --prefix ui start` | `ng serve` sur `4200`, rechargement à chaud, nécessite le proxy |
+| **Normal** | `npm start` | build en watch + daemon, un seul port (`7787`) |
+| **Rechargement à chaud** | `npm run start:serve` | `ng serve` sur `4200` en plus, via le proxy |
+| **Daemon seul** | `npm run daemon` | interface déjà construite, ou débogage du daemon |
+| **Arrêt** | `Ctrl+C`, ou `npm run stop` depuis un autre terminal | |
 
-Attention à `watch:ui` : c'est `ng build --watch`, **pas** `ng serve`. Il ne sert rien, il reconstruit.
+**L'ordre d'enregistrement des handlers porte la fonctionnalité.** `start()` installe son propre handler SIGINT qui finit par `process.exit(0)`. Node exécute les handlers dans l'ordre d'enregistrement, donc celui de l'orchestrateur doit être posé **avant** le démarrage du daemon, et tuer l'enfant de façon **synchrone** — une fois `process.exit` parti, rien d'asynchrone ne s'exécute. C'est précisément comme ça qu'on orphelinait un `ng` qui gardait ensuite le port 4200.
+
+**Deux gardes, toutes deux nées d'un défaut réel constaté pendant la mise au point :**
+
+1. **Refus avant de construire.** Le verrou du daemon est lu en premier. Sans ça, une seconde instance construisait pendant quinze secondes avant d'échouer, derrière une sortie qui ressemblait à un succès.
+2. **Récupération d'un build orphelin**, avec le **propriétaire** enregistré à côté de l'enfant. La première version ne notait que l'enfant — et un second `npm start` tuait joyeusement le build d'une première instance en parfaite santé, incapable de distinguer « abandonné » de « à quelqu'un d'autre ».
+
+Vérifié : `npm run stop` depuis un autre terminal tue l'orchestrateur *et* le build, libère le port et nettoie les verrous. Le Ctrl+C réel emprunte le même chemin (`process.exit(0)` → handler `exit`), mais n'a pas pu être testé d'ici : sous Windows, un signal envoyé par `process.kill` n'exécute **aucun** handler JS — mesuré pour SIGINT comme pour SIGTERM — alors qu'un vrai Ctrl+C en console, lui, les exécute.
 
 **Le piège du serveur de dev, payé une fois.** `ng serve` ne connaît aucune route `/api` : chaque appel répondait **404**, ce qui ressemble à s'y méprendre à un refus d'authentification — le jeton en a été accusé à tort. `ui/proxy.conf.json` renvoie `/api` vers le daemon en réécrivant `Host` et `Origin` pour satisfaire les deux allowlists, et `ng serve` ne relit `angular.json` qu'au démarrage : ajouter le proxy sans relancer ne change rien.
 
