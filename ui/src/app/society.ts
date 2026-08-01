@@ -33,8 +33,6 @@ interface Worktree {
   key: string;
   path: string | null;
   branch: string;
-  /** The repository's own directory, as opposed to a workspace the app made. */
-  isMain: boolean;
   managers: Manager[];
   agentCount: number;
   blocked: boolean;
@@ -78,18 +76,13 @@ export function subagentAsRenderable(a: Subagent): Renderable {
   template: `
     <header>
       <h2>{{ society().name }}</h2>
-      @if (!society().managed) {
-        <span class="ro">lecture seule</span>
-      }
       <span class="meta">{{ meta() }}</span>
-      @if (society().managed) {
-        <button class="soc-hire" type="button" title="embaucher un manager" (click)="toggleHire()">
-          + manager
-        </button>
-        <button class="soc-remove" type="button" title="retirer du village" (click)="remove.emit()">
-          ×
-        </button>
-      }
+      <button class="soc-hire" type="button" title="embaucher un manager" (click)="toggleHire()">
+        + manager
+      </button>
+      <button class="soc-remove" type="button" title="retirer du village" (click)="remove.emit()">
+        ×
+      </button>
     </header>
 
     @if (hiring()) {
@@ -107,12 +100,9 @@ export function subagentAsRenderable(a: Subagent): Renderable {
 
     <div class="worktrees">
       @for (w of worktrees(); track w.key) {
-        <section class="worktree" [class.is-main]="w.isMain" [class.has-blocked]="w.blocked">
+        <section class="worktree" [class.has-blocked]="w.blocked">
           <header class="wt-head">
             <span class="wt-branch" [title]="w.path ?? ''">{{ w.branch }}</span>
-            @if (w.isMain) {
-              <span class="wt-tag">arbre principal</span>
-            }
             <span class="wt-count">{{ w.agentCount }} agent{{ w.agentCount > 1 ? 's' : '' }}</span>
           </header>
 
@@ -155,30 +145,24 @@ export class SocietyComponent {
    * The worktree is the unit of parallel work, so it is the unit on screen.
    *
    * One repository, several isolated checkouts, each on its own branch with
-   * its own manager and that manager's subagents — that is the whole point of
-   * M5, and it was invisible: the interface rendered characters, and the
-   * branch they were working on appeared nowhere.
+   * its own manager and that manager's subagents. That is the whole point of
+   * M5, and it was invisible: the interface rendered characters and the branch
+   * they were working on appeared nowhere.
    *
-   * Grouping by path rather than by manager also does the right thing for
-   * sessions the app did not start: they all report the repository's own
-   * directory, so they gather under one "arbre principal" card instead of
-   * pretending to be isolated workspaces.
+   * Keyed on the canonical path, because the same directory in two casings —
+   * `C:\…` and `c:\…` — split one branch into two cards.
    */
   readonly worktrees = computed(() => {
-    const s = this.society();
     const groups = new Map<string, Worktree>();
 
-    for (const m of s.managers) {
-      // Canonical, or the same directory in two casings splits into two cards.
+    for (const m of this.society().managers) {
       const key = pathKey(m.worktreePath) || m.branch || m.id;
       let g = groups.get(key);
       if (!g) {
-        const isMain = Boolean(s.repoPath && pathKey(m.worktreePath) === pathKey(s.repoPath));
         g = {
           key,
           path: m.worktreePath,
-          branch: m.branch ?? (isMain ? (s.defaultBranch ?? 'principal') : 'sans branche'),
-          isMain,
+          branch: m.branch ?? 'sans branche',
           managers: [],
           agentCount: 0,
           blocked: false,
@@ -190,8 +174,7 @@ export class SocietyComponent {
       g.blocked ||= Boolean(m.blocker) || m.subagents.some((a) => a.blocker);
     }
 
-    // The repository's own checkout first; the rest as the daemon ordered them.
-    return [...groups.values()].sort((a, b) => Number(b.isMain) - Number(a.isMain));
+    return [...groups.values()];
   });
 
   readonly meta = computed(() => {

@@ -49,6 +49,12 @@ Un seul processus daemon. Les sessions Claude Code sont ses enfants, via PTY. Le
 
 ### 3.2 Modèle de domaine — `src/model/world.mjs`
 
+> **Amendement — 2026-07-31.** Le village ne projette **que les sessions qu'il a lancées**. La hiérarchie est **société → worktrees → manager et ses sous-agents** : une société est un dépôt ajouté par l'utilisateur, et ce qu'elle contient, ce sont des checkouts isolés, un par branche, chacun avec l'agent qui y travaille.
+>
+> La version initiale projetait aussi les sessions lancées hors de l'app, dans des sociétés en lecture seule, au motif que « les montrer ne coûte rien et le village aurait l'air cassé sans elles ». Vrai tant qu'il n'y avait rien d'autre à l'écran, faux dès qu'il y a de vrais managers : Claude Code écrit un transcript par session et le village en lit sept jours, donc une semaine de travail ordinaire devenait une foule de personnages terminés et non pilotables — un seul projet en apportait sept — qui enterraient les managers réellement au travail.
+>
+> Deux correctifs partiels ont été essayés avant celui-ci : filtrer les vestiges de workspaces supprimés, puis masquer les sessions externes derrière un bouton. Tous deux déplaçaient l'encombrement au lieu de constater que ces sessions n'avaient pas leur place dans ce modèle. Conséquences : `prettyProjectName`, `societyOfWorkspace`, les sociétés `ext:` et le drapeau `managed` sont supprimés ; la limitation notée plus bas sur les blocages des sessions externes devient sans objet.
+
 ```js
 /**
  * @typedef {'working'|'thinking'|'blocked'|'done'|'idle'|'orphan'|'crashed'} AgentState

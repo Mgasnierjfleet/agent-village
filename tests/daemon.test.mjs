@@ -14,13 +14,7 @@ import {
 } from '../src/daemon/security.mjs';
 import { openDb } from '../src/store/db.mjs';
 import { createServer } from '../src/daemon/http.mjs';
-import {
-	buildWorld,
-	colorFor,
-	prettyProjectName,
-	societyOfWorkspace,
-	worldFingerprint,
-} from '../src/model/world.mjs';
+import { buildWorld, colorFor, worldFingerprint } from '../src/model/world.mjs';
 
 const PORT = 7999;
 const scratch = () => fs.mkdtempSync(path.join(os.tmpdir(), 'av-'));
@@ -194,49 +188,37 @@ test('the fingerprint changes when a state does', () => {
 	assert.notEqual(worldFingerprint(w1), worldFingerprint(w2));
 });
 
-/*
- * The village's own plumbing must never come back as a foreign project.
- *
- * Claude Code keeps a transcript folder per working directory, and those
- * outlive the directory. Every pool spare ever created therefore reappeared as
- * its own read-only society named `spare336`, long after the workspace was
- * deleted — eight societies on screen, four of them ghosts.
- */
-test('a workspace path names its society, so a live session attaches to it', () => {
-	const root = path.resolve('C:/av/w');
-	const societies = [{ id: '35a292a348cf', name: 'agent-village' }];
-	assert.equal(
-		societyOfWorkspace(path.join(root, '35a292a3', 'spare9c1'), root, societies)?.name,
-		'agent-village',
-	);
-});
-
-test('a workspace whose society is gone belongs to nobody, and is dropped', () => {
-	const root = path.resolve('C:/av/w');
-	// Exactly the ghosts: the society was removed, the transcript outlived it.
-	assert.equal(societyOfWorkspace(path.join(root, '35a292a3', 'spare336'), root, []), null);
-	assert.equal(
-		societyOfWorkspace(path.join(root, 'deadbeef', 'x'), root, [{ id: '35a292a348cf' }]),
-		null,
-	);
-});
-
-test('a path outside the workspace root never claims a society', () => {
-	const root = path.resolve('C:/av/w');
-	assert.equal(
-		societyOfWorkspace(path.resolve('C:/Users/dev/Projets/demo'), root, [{ id: '35a292a348cf' }]),
-		null,
-	);
-});
-
 test('colours are stable per key', () => {
 	assert.equal(colorFor('abc'), colorFor('abc'));
 	assert.ok(typeof colorFor('abc') === 'string');
 });
 
-test('project names fall back to the slug tail without a cwd', () => {
-	assert.equal(prettyProjectName('C--Users-dev-Projets-demo', null), 'demo');
-	assert.equal(prettyProjectName('anything', 'C:\\work\\myrepo'), 'myrepo');
+/*
+ * The village shows what it runs, and nothing else.
+ *
+ * Sessions started outside the app used to be projected too, each project
+ * folder becoming a read-only society. Claude Code keeps a transcript per
+ * session for seven days, so a week of ordinary work turned into a crowd of
+ * finished, undriveable characters — one project alone contributed seven —
+ * and the pool's own deleted workspaces came back as societies named
+ * `spare336`. A society is a repository you added; what it contains is
+ * worktrees with their managers.
+ */
+test('a session the app did not start is not projected at all', () => {
+	// No store at all: whatever transcripts exist on this machine, none of them
+	// is owned, so the world is empty rather than full of strangers.
+	const w = buildWorld({ db: null });
+	assert.deepEqual(w.societies, []);
+	assert.equal(w.counts.total, 0);
+});
+
+test('a society with no manager still appears — that is where hiring starts', () => {
+	const db = openDb(path.join(scratch(), 'v.db'));
+	db.addSociety({ id: 's1', name: 'demo', repoPath: 'C:/work/demo', defaultBranch: 'main' });
+	const w = buildWorld({ db });
+	assert.equal(w.societies.length, 1);
+	assert.equal(w.societies[0].managers.length, 0);
+	db.close();
 });
 
 // ----------------------------------------------------------------- http layer

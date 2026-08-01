@@ -34,9 +34,9 @@ Taille relative : **S** = quelques fichiers, mécanique · **M** = logique nouve
 | M8 — Blocages et notifications | ✅ clos | couvert par M1/M6 |
 | M9 — Fin de mission et résilience | ✅ clos | vérifié en conditions réelles |
 
-**152 tests verts** — 123 dans `npm test`, 12 dans `npm run test:pty`, 17 dans `npm --prefix ui test`. La suite PTY est séparée parce que node-pty laisse des handles ouverts sous Windows et empêchait le processus de se terminer.
+**143 tests verts** — 121 dans `npm test`, 12 dans `npm run test:pty`, 10 dans `npm --prefix ui test`. La suite PTY est séparée parce que node-pty laisse des handles ouverts sous Windows et empêchait le processus de se terminer.
 
-Le décompte a bougé cinq fois : **−4 puis +2** au retrait du jeton (quatre tests disparaissent avec lui, deux le remplacent sur `Origin`), **+3** pour les fantômes du pool, **+4** pour le niveau worktree, **+3** pour la casse des chemins, **+6** pour l’historique masqué.
+Le décompte suit les décisions plutôt que la taille du code : il monte quand une règle est encodée, il redescend quand une règle disparaît. Le retrait des sessions externes en a supprimé plus qu’il n’en a ajouté, ce qui est le signe attendu quand un correctif enlève du produit au lieu d’en rajouter.
 
 La garde `MAX_PATH` a été avancée de M5 à M4, parce que `roots.mjs` devait exister pour décider où cloner : le daemon refuse désormais de démarrer si la racine ne laisse pas assez de marge.
 
@@ -225,15 +225,17 @@ Quatre tests, dont un qui vérifie que **le niveau de nesting supplémentaire ne
 
 Le défaut existait aussi un cran plus bas : `isInside` comparait caractère par caractère alors que les systèmes de fichiers Windows sont insensibles à la casse — une session déclarant `c:\` n'aurait pas été reconnue comme appartenant à une société enregistrée en `C:\`. `canonicalPath()` normalise séparateurs et casse, et n'abaisse la casse que pour les chemins à lettre de lecteur, pour qu'un système POSIX garde la sienne. Vérifié sur les données réelles : 2 cartes → 1, les sept managers réunis.
 
-### Les sessions externes passent derrière un bouton — 2026-07-31
+### Le village ne montre que ce qu'il fait tourner — 2026-07-31
 
-Le RFC §3.2 affichait les sessions lancées hors de l'app en lecture seule, au motif que « les montrer ne coûte rien et le village aurait l'air cassé sans elles ». **C'était vrai tant qu'il n'y avait rien d'autre à l'écran, et faux dès qu'il y a de vrais managers.**
+**Le modèle est réduit à ce qu'il aurait toujours dû être : société → worktrees → manager et ses sous-agents.** Une société est un dépôt que tu as ajouté ; ce qu'elle contient, ce sont des checkouts isolés, un par branche, chacun avec l'agent qui y travaille.
 
-Claude Code écrit un transcript par session, le village en lit **sept jours**. Mesuré sur la machine de l'auteur : `capacitor-hsh` à lui seul apportait **7 personnages** — sept conversations terminées, non pilotables, qui enterraient tout ce qui comptait. Vingt et un transcripts au total sur ce projet, sept dans la fenêtre.
+Les sessions lancées hors de l'app **ne sont plus projetées du tout**. Le RFC §3.2 les affichait en lecture seule, au motif que « les montrer ne coûte rien et le village aurait l'air cassé sans elles ». C'était vrai tant qu'il n'y avait rien d'autre à l'écran ; c'est devenu faux dès qu'il y a de vrais managers.
 
-Elles sont donc masquées par défaut, derrière un bouton **« Historique (n) »** qui dit combien il cache. Le choix est mémorisé par navigateur : c'est une préférence, pas un mode à re-choisir à chaque ouverture.
+Claude Code écrit un transcript par session et le village en lisait **sept jours**. Mesuré : `capacitor-hsh` à lui seul apportait **7 personnages** — sept conversations terminées, non pilotables, qui enterraient tout ce qui comptait.
 
-**Le piège évité, et testé :** masquer tout puis annoncer « aucune session récente » enverrait chercher une panne de daemon qui n'existe pas. Un village *filtré* et un village *vide* disent maintenant deux choses différentes.
+**Deux tentatives ratées avant la bonne, et c'est la leçon.** D'abord filtrer les vestiges de workspaces supprimés ; puis masquer les sessions externes derrière un bouton « Historique ». Les deux traitaient le symptôme : elles déplaçaient l'encombrement au lieu de constater que ces sessions n'avaient jamais eu leur place dans ce modèle. Le correctif honnête **supprime du code** au lieu d'en ajouter — `prettyProjectName`, `societyOfWorkspace`, les sociétés `ext:`, le drapeau `managed`, le bouton et sa préférence persistée sont partis.
+
+Une société sans manager reste affichée : c'est là que vit le bouton d'embauche, et une société vide est une invitation, pas un défaut.
 
 ### Les fantômes du pool — 2026-07-31
 

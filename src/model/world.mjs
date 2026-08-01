@@ -1,41 +1,24 @@
 /**
- * World projection — Village → Societies → Managers → Subagents.
+ * World projection — Society → Worktrees → Manager → Subagents.
  *
  * Not a persisted object: recomputed from disk on every tick. Societies and
  * managers come from the store; subagents and all live state come from the
  * transcripts, which are the source of truth (RFC §3.2).
  *
- * Sessions started outside the app appear too, grouped by their project
- * folder, in a read-only society. They cannot be driven — the daemon owns no
- * terminal for them — but showing them costs nothing and the village would
- * look broken without them.
- */
-import path from 'node:path';
-import { listSessions, readAgent, readSubagentMeta } from '../claude/transcripts.mjs';
-import { isInside } from '../daemon/security.mjs';
-import { worktreesRoot } from '../git/roots.mjs';
-import fs from 'node:fs';
-
-/**
- * Which society owns a workspace, read from the path itself.
+ * ONLY WHAT THE APP RUNS. A society is a repository, and what it contains is
+ * isolated worktrees, each with the manager doing the work in it. Sessions
+ * started outside the app are not part of this projection.
  *
- * `createWorktree` lays them out as `<root>/<societyId 8>/<managerId 8>` — the
- * short root being a MAX_PATH constraint, not an aesthetic one — so the first
- * segment identifies the society without consulting the store.
+ * They used to be. Claude Code keeps a transcript per session for seven days,
+ * so every conversation ever had in a project came back as a character — one
+ * project alone contributed seven, all finished and none driveable, burying
+ * the managers that were actually working. The first attempt hid them behind
+ * a toggle, which only moved the clutter; the honest answer is that they were
+ * never part of this model. See the RFC §3.2 amendment.
  */
-export function societyOfWorkspace(cwd, root, societies) {
-	const rel = path.relative(root, cwd);
-	const segment = rel.split(path.sep)[0];
-	if (!segment || segment === '..') return null;
-	return societies.find((s) => s.id.slice(0, 8) === segment) ?? null;
-}
-
-/** Decode the project folder name back into something readable. */
-export function prettyProjectName(slug, cwd) {
-	if (cwd) return path.basename(cwd);
-	const parts = String(slug).split('-').filter(Boolean);
-	return parts[parts.length - 1] || slug;
-}
+import { listSessions, readAgent, readSubagentMeta } from '../claude/transcripts.mjs';
+import path from 'node:path';
+import fs from 'node:fs';
 
 /** Deterministic colour for anything without one of its own. */
 export function colorFor(key) {
@@ -82,22 +65,12 @@ function readSubagents(dir, now) {
  * `ptyBlocks` maps sessionId → blocker label coming from the terminal stream,
  * which is the only place a permission prompt is observable (RFC §3.5).
  */
-/** Never let resolving the workspace root break a tick; it only filters. */
-function defaultWorkspacesRoot() {
-	try {
-		return worktreesRoot();
-	} catch {
-		return null;
-	}
-}
-
 export function buildWorld({
 	db,
 	now = Date.now(),
 	sinceMs,
 	ptyBlocks = new Map(),
 	livePtys = null,
-	workspacesRoot = defaultWorkspacesRoot(),
 } = {}) {
 	const sessions = listSessions({ sinceMs, now });
 	const managedBySession = new Map();
@@ -120,15 +93,28 @@ export function buildWorld({
 	}
 
 	const byId = new Map(societies.map((s) => [s.id, s]));
-	const external = new Map();
 
 	for (const sess of sessions) {
+		/*
+		 * Only sessions the app started. A society is a repository, and what it
+		 * contains is worktrees, each with the manager working in it.
+		 *
+		 * Everything else used to be shown too: Claude Code keeps a transcript
+		 * per session for seven days, so every conversation the user had ever had
+		 * in a project came back as a character. One project alone contributed
+		 * seven of them, all finished, none driveable, and they buried the
+		 * managers that were actually working. Hiding them behind a toggle only
+		 * moved the clutter — the honest fix is that they were never part of this
+		 * model to begin with.
+		 */
+		const owned = managedBySession.get(sess.sessionId);
+		if (!owned) continue;
+
 		const blockedByPty = ptyBlocks.get(sess.sessionId) ?? false;
 		const agent = readAgent(sess.file, { isSubagent: false, blockedByPty, now });
 		if (!agent) continue;
 
 		const subagents = readSubagents(sess.subagentsDir, now);
-		const owned = managedBySession.get(sess.sessionId);
 
 		// A manager the app owns, with no live terminal, is an orphan: its
 		// process died with a previous daemon, but its worktree, branch and
@@ -137,94 +123,30 @@ export function buildWorld({
 		const orphaned =
 			owned && livePtys && owned.manager.state !== 'preparing' && !livePtys.has(owned.manager.id);
 
-		const manager = {
-			id: owned?.manager.id ?? sess.sessionId,
+		byId.get(owned.society.id)?.managers.push({
+			id: owned.manager.id,
 			sessionId: sess.sessionId,
 			title: agent.title ?? null,
-			mission: owned?.manager.mission ?? agent.lastPrompt ?? null,
-			branch: owned?.manager.branch ?? agent.gitBranch ?? null,
-			worktreePath: owned?.manager.worktreePath ?? agent.cwd ?? null,
+			mission: owned.manager.mission ?? agent.lastPrompt ?? null,
+			branch: owned.manager.branch,
+			worktreePath: owned.manager.worktreePath,
 			model: agent.model,
-			state: orphaned
-				? 'orphan'
-				: owned?.manager.state === 'preparing'
-					? 'preparing'
-					: agent.state,
+			state: orphaned ? 'orphan' : owned.manager.state === 'preparing' ? 'preparing' : agent.state,
 			action: agent.action,
 			ageMs: agent.ageMs,
 			blocker: agent.blocker,
 			color: colorFor(sess.sessionId),
-			driveable: Boolean(owned),
+			driveable: true,
 			subagents,
-		};
-
-		if (owned) {
-			byId.get(owned.society.id)?.managers.push(manager);
-			continue;
-		}
-
-		// A session the app did not start, but running inside a repository the
-		// app knows, belongs to that society. Without this, adding a project you
-		// already work in makes it appear twice: once managed and empty, once
-		// read-only with all the real sessions in it.
-		const host = societies.find(
-			(s) => s.repoPath && agent.cwd && isInside(agent.cwd, s.repoPath),
-		);
-		if (host) {
-			host.managers.push(manager);
-			continue;
-		}
-
-		/*
-		 * A session that ran inside the village's own workspace root is never a
-		 * foreign project, whatever the store says about it now.
-		 *
-		 * Claude Code keeps a transcript folder per working directory, and those
-		 * outlive the directory itself. So every pool spare the village ever
-		 * created — `C:\av\w\<society>\spare???` — came back as its own read-only
-		 * society named `spare336`, long after the workspace was deleted. Eight
-		 * societies on screen, four of them ghosts of the app's own plumbing.
-		 *
-		 * The path carries the society id, so a workspace whose society still
-		 * exists is attached to it. Anything else is a remnant of a workspace
-		 * that is gone, and is dropped rather than shown.
-		 */
-		const inWorkspaces = workspacesRoot && agent.cwd && isInside(agent.cwd, workspacesRoot);
-		if (inWorkspaces) {
-			const owner = societyOfWorkspace(agent.cwd, workspacesRoot, societies);
-			if (owner) owner.managers.push(manager);
-			continue;
-		}
-
-		// Otherwise: bucket it under a read-only society per project folder.
-		const key = sess.projectSlug;
-		if (!external.has(key)) {
-			external.set(key, {
-				id: `ext:${key}`,
-				name: prettyProjectName(key, agent.cwd),
-				repoPath: agent.cwd ?? null,
-				origin: null,
-				defaultBranch: agent.gitBranch ?? null,
-				managed: false,
-				managers: [],
-			});
-		}
-		external.get(key).managers.push(manager);
+		});
 	}
 
-	const all = [...societies, ...external.values()];
-	for (const s of all) s.managers.sort((a, b) => a.ageMs - b.ageMs);
+	for (const s of societies) s.managers.sort((a, b) => a.ageMs - b.ageMs);
+	// A society you added stays on screen with no managers: that is where the
+	// hire button lives, and an empty one is an invitation, not a defect.
+	societies.sort((a, b) => a.name.localeCompare(b.name));
 
-	return {
-		now,
-		societies: all
-			.filter((s) => s.managed || s.managers.length > 0)
-			.sort((a, b) => {
-				if (a.managed !== b.managed) return a.managed ? -1 : 1;
-				return a.name.localeCompare(b.name);
-			}),
-		counts: countStates(all),
-	};
+	return { now, societies, counts: countStates(societies) };
 }
 
 function countStates(societies) {

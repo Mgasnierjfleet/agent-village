@@ -14,16 +14,6 @@ import { VillageService } from './village.service';
 
 type NoticeKind = 'ok' | 'err' | 'busy' | '';
 
-const HISTORY_KEY = 'av-show-history';
-
-function readStoredFlag(): boolean {
-  try {
-    return localStorage.getItem(HISTORY_KEY) === '1';
-  } catch {
-    return false;
-  }
-}
-
 @Component({
   selector: 'app-root',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -38,21 +28,6 @@ function readStoredFlag(): boolean {
           </span>
         }
       </div>
-      @if (hiddenSessions() > 0) {
-        <button
-          id="history-toggle"
-          type="button"
-          [class.on]="showHistory()"
-          [title]="
-            showHistory()
-              ? 'masquer les sessions lancées hors de l’app'
-              : 'sessions Claude Code lancées hors de l’app, ces 7 derniers jours'
-          "
-          (click)="toggleHistory()"
-        >
-          Historique ({{ hiddenSessions() }})
-        </button>
-      }
       @if (notify.canAsk()) {
         <button id="notify" type="button" (click)="notify.ask()">Activer les notifications</button>
       }
@@ -111,19 +86,10 @@ npm start</pre>
           <pre>node server.mjs url</pre>
         </div>
       } @else if (!societies().length) {
-        <!-- An empty village and a filtered one are not the same thing. -->
-        @if (hiddenSessions() > 0) {
-          <p class="empty">
-            Aucune société ajoutée. {{ hiddenSessions() }} session{{
-              hiddenSessions() > 1 ? 's' : ''
-            }}
-            lancée{{ hiddenSessions() > 1 ? 's' : '' }} hors de l’app — « Historique » pour
-            {{ hiddenSessions() > 1 ? 'les' : 'la' }} voir, « + Société » pour commencer à
-            travailler ici.
-          </p>
-        } @else {
-          <p class="empty">Aucune session récente. Lance Claude Code quelque part.</p>
-        }
+        <p class="empty">
+          Aucune société. Ajoute un dépôt avec « + Société », puis embauche un manager : il
+          travaillera dans son propre worktree.
+        </p>
       } @else {
         @for (s of societies(); track s.id) {
           <app-society
@@ -149,33 +115,7 @@ export class App {
   readonly notice = signal('');
   readonly noticeKind = signal<NoticeKind>('');
 
-  /**
-   * Sessions started outside the app are hidden by default.
-   *
-   * Claude Code writes a transcript per session, and the village reads seven
-   * days of them. That was the right default when there was nothing else to
-   * show — an empty village looks broken. Once you have real managers it
-   * inverts: a week of finished conversations you cannot even drive buries the
-   * agents that matter. Measured on the author's own machine, one project
-   * alone contributed seven idle characters.
-   *
-   * So they go behind a button rather than away: the history is still one
-   * click off, and the count says how much is behind it.
-   */
-  readonly showHistory = signal(readStoredFlag());
-
-  readonly allSocieties = computed<Society[]>(() => this.village.world().societies);
-
-  readonly societies = computed<Society[]>(() =>
-    this.showHistory() ? this.allSocieties() : this.allSocieties().filter((s) => s.managed),
-  );
-
-  /** How many sessions the button would reveal — agents, not societies. */
-  readonly hiddenSessions = computed(() =>
-    this.allSocieties()
-      .filter((s) => !s.managed)
-      .reduce((n, s) => n + s.managers.length, 0),
-  );
+  readonly societies = computed<Society[]>(() => this.village.world().societies);
   readonly link = this.village.link;
   readonly refused = computed(() => this.village.link() === 'refused');
   /** Any state where the page cannot act, so the controls go dead. */
@@ -239,16 +179,6 @@ export class App {
   toggleAdd(): void {
     this.adding.update((v) => !v);
     if (!this.adding()) this.say('', '');
-  }
-
-  /** Remembered per browser: it is a preference, not a mode to re-pick. */
-  toggleHistory(): void {
-    this.showHistory.update((v) => !v);
-    try {
-      localStorage.setItem(HISTORY_KEY, this.showHistory() ? '1' : '0');
-    } catch {
-      /* private browsing: the toggle still works for this tab */
-    }
   }
 
   async addSociety(event: Event): Promise<void> {

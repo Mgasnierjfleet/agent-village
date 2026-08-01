@@ -69,25 +69,6 @@ body {
 }
 #add-toggle:hover { border-color: var(--c); }
 
-/* Sessions started outside the app live behind this, rather than in the way. */
-#history-toggle {
-	background: transparent;
-	color: var(--dim);
-	border: 1px solid var(--line);
-	border-radius: 6px;
-	padding: 5px 11px;
-	font: inherit;
-	font-size: 12px;
-	cursor: pointer;
-	white-space: nowrap;
-}
-#history-toggle:hover { color: var(--txt); border-color: var(--dim); }
-#history-toggle.on {
-	color: var(--txt);
-	border-color: var(--c);
-	background: var(--panel-2);
-}
-
 #add-form {
 	display: flex;
 	align-items: center;

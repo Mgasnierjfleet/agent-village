@@ -167,22 +167,10 @@ describe('la réconciliation du village', () => {
     expect(branches).toEqual(['village/auth', 'village/paiement']);
   });
 
-  it('rassemble sous un seul arbre principal les sessions du dépôt lui-même', () => {
-    // Sessions the app did not start all report the repository's own directory.
-    const repo = 'C:/Projets/agent-village';
-    fixture.componentRef.setInput(
-      'society',
-      society([
-        manager('m1', [], 'working', { worktreePath: repo, branch: 'master' }),
-        manager('m2', [], 'idle', { worktreePath: repo, branch: 'master' }),
-      ]),
-    );
+  it('une société sans manager affiche zéro worktree', () => {
+    fixture.componentRef.setInput('society', society([]));
     fixture.detectChanges();
-
-    const cards = fixture.nativeElement.querySelectorAll('.worktree');
-    expect(cards.length).toBe(1);
-    expect(cards[0].classList.contains('is-main')).toBe(true);
-    expect(fixture.nativeElement.querySelectorAll('.team').length).toBe(2);
+    expect(fixture.nativeElement.querySelectorAll('.worktree').length).toBe(0);
   });
 
   /*
@@ -207,19 +195,6 @@ describe('la réconciliation du village', () => {
     expect(fixture.nativeElement.querySelectorAll('.team').length).toBe(3);
   });
 
-  it('reconnaît l’arbre principal malgré une casse différente', () => {
-    // society() declares repoPath as 'C:/Projets/agent-village'.
-    fixture.componentRef.setInput(
-      'society',
-      society([
-        manager('m1', [], 'idle', { worktreePath: 'c:\\Projets\\agent-village', branch: 'master' }),
-      ]),
-    );
-    fixture.detectChanges();
-
-    const card = fixture.nativeElement.querySelector('.worktree');
-    expect(card.classList.contains('is-main')).toBe(true);
-  });
 
   it('le niveau worktree ne casse pas la réutilisation des noeuds', () => {
     // The invariant has to survive the extra nesting, or the animations die
