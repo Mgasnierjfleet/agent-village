@@ -13,7 +13,7 @@
     "test": "node --test tests/transcripts.test.mjs tests/daemon.test.mjs tests/societies.test.mjs tests/worktree.test.mjs tests/hiring.test.mjs",
     "fixtures": "node tools/make-fixtures.mjs",
     "vendor": "node -e \"const f=require(\"fs\");f.mkdirSync(\"public/vendor\",{recursive:true});for(const [s,d] of [[\"node_modules/@xterm/xterm/lib/xterm.mjs\",\"public/vendor/xterm.mjs\"],[\"node_modules/@xterm/xterm/css/xterm.css\",\"public/vendor/xterm.css\"],[\"node_modules/@xterm/addon-fit/lib/addon-fit.mjs\",\"public/vendor/addon-fit.mjs\"]])f.copyFileSync(s,d)\"",
-    "test:pty": "node --test --test-force-exit tests/pty.test.mjs",
+    "test:pty": "node tools/run-pty-tests.mjs",
     "test:all": "npm test && npm run test:pty"
   },
   "engines": {

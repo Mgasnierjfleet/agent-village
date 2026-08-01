@@ -298,6 +298,22 @@ Ce qui transforme une démo en outil qu'on laisse tourner.
 
 **Acceptation :** tuer le daemon puis le relancer ne perd aucun travail ; un manager réveillé reprend sa conversation ; aucun processus orphelin ne survit à `stop`.
 
+### Vérification de l'arrêt — 2026-07-31
+
+Le troisième critère était coché sans mesure. Harnais : un daemon réel, isolé sur un `USERPROFILE` jetable, avec une session PTY vivante ; l'arrêt est demandé depuis un autre processus, comme le fait la CLI.
+
+| Scénario | Orphelins | Verrou |
+|---|---|---|
+| Ancien chemin (SIGTERM externe), 3 exécutions | 0, 0, 0 | retiré |
+| `stop()` actuel | 0 | retiré |
+| `stop()` avec le vrai `claude.exe` dans le PTY | 0 | retiré |
+
+**La fuite de processus supposée n'existe pas.** Windows détruit les enfants ConPTY avec le pseudo-console dès que son propriétaire meurt — y compris un petit-enfant lancé par la session. Le commentaire du code affirmait le contraire ; il a été corrigé. `pty.mjs` portait déjà la même rectification, pour la même observation mal attribuée : deux processus rescapés d'une série de tests avortée, dont le nettoyage n'avait jamais tourné.
+
+**Ce qui était vrai, en revanche :** sous Windows, `process.kill(pid, 'SIGTERM')` ne déclenche pas le handler JS — mesuré, l'enfant sort en code 1 sans avoir rien écrit. `shutdown()` ne tournait donc jamais : ni `db.close()`, ni `http.close()`, ni `ptys.killAll()`. Les sessions mouraient quand même, mais par accident du système, pas par décision du daemon. L'arrêt passe désormais par l'API pour que ces trois fermetures s'exécutent réellement ; le tree kill reste en repli.
+
+Piège de mesure, noté parce qu'il inversait la conclusion : la requête PowerShell qui cherchait les processus marqués portait le marqueur dans sa propre ligne de commande et se comptait elle-même. Tout scénario semblait alors fuir exactement un processus.
+
 ---
 
 ## Vérification finale, avant de considérer le produit livré

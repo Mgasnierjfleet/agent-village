@@ -76,7 +76,7 @@ switch (cmd) {
 		break;
 	}
 	case 'stop': {
-		const r = stop();
+		const r = await stop();
 		process.stdout.write(r.stopped ? `arrêté (pid ${r.pid})\n` : `${r.reason}\n`);
 		break;
 	}

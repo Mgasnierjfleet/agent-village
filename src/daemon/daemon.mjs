@@ -4,6 +4,7 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
+import { execFileSync } from 'node:child_process';
 import { openDb, HOME } from '../store/db.mjs';
 import { createServer } from './http.mjs';
 import { loadOrCreateToken } from './security.mjs';
@@ -97,7 +98,11 @@ export async function start({ port = DEFAULT_PORT, sinceMs } = {}) {
 		token,
 		getWorld: () => world,
 		getBacklog: () => backlog(world),
-		onMessage: (msg) => handleMessage(msg, { db, root, ptys, pool, reaper }),
+		onMessage: (msg) =>
+			handleMessage(msg, {
+				db, root, ptys, pool, reaper,
+				onStopRequest: () => shutdown().finally(() => process.exit(0)),
+			}),
 	});
 
 	await http.listen();
@@ -216,12 +221,20 @@ function fireAlerts(world, alerted, http) {
 	for (const h of [...alerted.keys()]) if (!live.has(h)) alerted.delete(h);
 }
 
-async function handleMessage(msg, { db, root, ptys, pool, reaper }) {
+async function handleMessage(msg, { db, root, ptys, pool, reaper, onStopRequest }) {
 	const societyOf = (id) => db.societies().find((s) => s.id === id) ?? null;
 	try {
 		switch (msg?.type) {
 			case 'ping':
 				return { ok: true, pong: Date.now() };
+			case 'daemon:stop':
+				// Asked over the API so that shutdown() runs inside the daemon: a
+				// signal would terminate it on Windows without running any handler,
+				// leaving the database and the server closed by nobody.
+				setTimeout(() => {
+					void onStopRequest?.();
+				}, 50).unref();
+				return { ok: true, stopping: true };
 			case 'society:list':
 				return { ok: true, societies: db.societies() };
 			case 'society:add': {
@@ -292,14 +305,68 @@ export function status() {
 	return lock ? { running: true, ...lock } : { running: false };
 }
 
-export function stop() {
+/**
+ * Stop the daemon, and everything it spawned.
+ *
+ * On Windows SIGTERM is not a real signal: `process.kill(pid, 'SIGTERM')`
+ * terminates the process outright without ever running its JS handler —
+ * measured, a child that registers one exits code 1 having printed nothing.
+ * So the previous path never executed shutdown(): the database was never
+ * closed, the HTTP server never closed, ptys.killAll() never called.
+ *
+ * What it did NOT do is leak sessions. The claim that a claude.exe outlived
+ * `stop` does not reproduce: three faithful runs of the old path, each with a
+ * PTY child and a grandchild of its own, left zero survivors, and so did a run
+ * driving the real claude.exe. Windows tears ConPTY children down with the
+ * pseudoconsole when its owner dies. (`pty.mjs` records the same correction
+ * for the same misattributed observation.)
+ *
+ * So this is not a fix for an orphan leak. It is the difference between
+ * cleanup that happens on purpose and cleanup that happens by accident:
+ * asking over the API is the only way those three closes run at all. The tree
+ * kill below stays for the daemon that cannot be reached or will not go.
+ */
+export async function stop({ timeoutMs = 8000 } = {}) {
 	const lock = readLock();
 	if (!lock) return { stopped: false, reason: 'aucun daemon en cours' };
+
+	// Ask the daemon to stop itself. This is not politeness: it is the only way
+	// shutdown() runs at all, and with it the PTY kill, the server close and the
+	// database close.
+	let asked = false;
 	try {
-		process.kill(lock.pid, 'SIGTERM');
+		const token = fs.readFileSync(path.join(HOME, 'token'), 'utf8').trim();
+		const res = await fetch(`http://127.0.0.1:${lock.port}/api/send?token=${token}`, {
+			method: 'POST',
+			headers: { 'content-type': 'application/json' },
+			body: JSON.stringify({ type: 'daemon:stop' }),
+			signal: AbortSignal.timeout(3000),
+		});
+		asked = res.ok;
 	} catch {
-		/* already gone */
+		/* unreachable daemon: fall through to the blunt path */
 	}
+
+	const deadline = Date.now() + timeoutMs;
+	while (asked && Date.now() < deadline && isAlive(lock.pid)) {
+		await new Promise((r) => setTimeout(r, 150));
+	}
+
+	if (isAlive(lock.pid)) {
+		// It did not go quietly. Sessions may leak, but the daemon must not.
+		try {
+			if (process.platform === 'win32') {
+				execFileSync('taskkill', ['/F', '/T', '/PID', String(lock.pid)], {
+					windowsHide: true, stdio: 'ignore',
+				});
+			} else {
+				process.kill(lock.pid, 'SIGKILL');
+			}
+		} catch {
+			/* already gone */
+		}
+	}
+
 	fs.rmSync(PID_FILE, { force: true });
-	return { stopped: true, pid: lock.pid };
+	return { stopped: true, pid: lock.pid, graceful: asked };
 }

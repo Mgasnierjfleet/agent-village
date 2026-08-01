@@ -7,12 +7,21 @@ import { createPtyPool, RING_BYTES, hardKill } from '../src/claude/pty.mjs';
  * Windows after kill(): every assertion passes, then the process never exits.
  * `--test-force-exit` does not clear it either.
  *
- * So this file ends itself once its tests are done. It also lives outside
- * `npm test` — a platform quirk in one suite should not hold the other 121
- * tests hostage. Run it with `npm run test:pty`.
+ * Waiting for the runner's summary cannot work either: node prints it only
+ * once the child test process has exited, which is precisely what never
+ * happens. So the file reports and exits itself, synchronously, from an
+ * `after` hook — by then every test has run and process.exitCode already
+ * carries the verdict.
+ *
+ * They live outside `npm test`: a platform quirk in one suite must not hold
+ * the other 121 hostage. Run with `npm run test:pty`.
  */
 after(() => {
-	setTimeout(() => process.exit(process.exitCode ?? 0), 300).unref();
+	const failed = Boolean(process.exitCode);
+	process.stdout.write(`
+[pty] ${failed ? 'ECHEC' : 'suite verte'} — sortie forcee (handles node-pty)
+`);
+	process.exit(failed ? 1 : 0);
 });
 
 /** A real shell — the point is that this drives an actual pseudo-terminal. */
