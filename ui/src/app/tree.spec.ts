@@ -95,6 +95,40 @@ describe('l’arborescence du projet', () => {
     expect(find(root, 'src')?.touched).toBe(true);
   });
 
+  /*
+   * Measured, not imagined: a workspace whose .gitignore had been deleted
+   * reported 20 000 changed files, unfolded 5209 directories and rendered
+   * every row. The tab froze. A wide refactor produces the same shape without
+   * anything being broken, so both budgets are part of the design.
+   */
+  it('renonce à déplier quand le changement est trop large', () => {
+    const many: TreeFile[] = [];
+    for (let i = 0; i < 400; i++) many.push({ path: `pkg${i}/sub/file.ts`, status: 'U' });
+    const root = buildTree(many);
+
+    const open = expandedForChanges(root, 200);
+    // All or nothing: a tree unfolded halfway down an arbitrary branch is
+    // more confusing than one left closed.
+    expect(open.size).toBe(0);
+  });
+
+  it('déplie normalement tant qu’on reste sous le budget', () => {
+    const few: TreeFile[] = [
+      { path: 'a/b/x.ts', status: 'M' },
+      { path: 'c/d/y.ts', status: 'M' },
+    ];
+    const open = expandedForChanges(buildTree(few), 200);
+    expect([...open].sort()).toEqual(['a', 'a/b', 'c', 'c/d']);
+  });
+
+  it('borne le nombre de lignes rendues', () => {
+    const many: TreeFile[] = [];
+    for (let i = 0; i < 5000; i++) many.push({ path: `file${i}.ts` });
+    const root = buildTree(many);
+    const rows = flatten(root, new Set(), 1500);
+    expect(rows.length).toBe(1500);
+  });
+
   it('ne confond pas un dossier et un fichier de même nom', () => {
     const root = buildTree([{ path: 'src/app', status: 'M' }, { path: 'src/app/x.ts' }]);
     const kids = find(root, 'src')?.children ?? [];

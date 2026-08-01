@@ -89,29 +89,59 @@ function sortTree(node: TreeNode): void {
 }
 
 /**
+ * Budgets, both of which exist because of a measured freeze.
+ *
+ * A workspace whose .gitignore had been deleted reported twenty thousand
+ * changed files, which unfolded 5209 directories and rendered every one of
+ * them. The browser stopped. That workspace was damaged, but the shape of the
+ * failure is not exotic: a wide refactor legitimately touches thousands of
+ * files, and the tree must stay usable when it does.
+ */
+export const MAX_AUTO_EXPAND = 200;
+export const MAX_ROWS = 1500;
+
+/**
  * Which directories to open on arrival: every ancestor of a change, and
  * nothing else. The work is visible immediately, the rest of the project stays
  * folded away.
+ *
+ * Past `max` directories the unfolding stops entirely rather than partially —
+ * a tree opened halfway down an arbitrary branch is more confusing than one
+ * left closed, and the user can still navigate it by hand.
  */
-export function expandedForChanges(root: TreeNode): Set<string> {
+export function expandedForChanges(root: TreeNode, max = MAX_AUTO_EXPAND): Set<string> {
   const open = new Set<string>();
+  let overflowed = false;
+
   const walk = (node: TreeNode) => {
     for (const child of node.children) {
+      if (overflowed) return;
       if (child.isDir && child.touched) {
+        if (open.size >= max) {
+          overflowed = true;
+          return;
+        }
         open.add(child.path);
         walk(child);
       }
     }
   };
   walk(root);
-  return open;
+  return overflowed ? new Set() : open;
 }
 
-/** Flatten the visible part of the tree into rows for rendering. */
-export function flatten(root: TreeNode, expanded: Set<string>): TreeRow[] {
+/**
+ * Flatten the visible part of the tree into rows for rendering.
+ *
+ * Capped, because the cost here is DOM nodes rather than array entries:
+ * building the rows is a few milliseconds, rendering twenty thousand of them
+ * is a frozen tab.
+ */
+export function flatten(root: TreeNode, expanded: Set<string>, max = MAX_ROWS): TreeRow[] {
   const rows: TreeRow[] = [];
   const walk = (node: TreeNode, depth: number) => {
     for (const child of node.children) {
+      if (rows.length >= max) return;
       const isOpen = child.isDir && expanded.has(child.path);
       rows.push({ key: child.path, node: child, depth, expanded: isOpen });
       if (isOpen) walk(child, depth + 1);

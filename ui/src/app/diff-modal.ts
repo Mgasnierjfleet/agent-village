@@ -21,7 +21,7 @@ import {
   signal,
 } from '@angular/core';
 import type { FileDiffReply, TreeFile, TreeReply } from './protocol';
-import { buildTree, expandedForChanges, flatten, type TreeRow } from './tree';
+import { MAX_ROWS, buildTree, expandedForChanges, flatten, type TreeRow } from './tree';
 import { VillageService } from './village.service';
 
 /** One rendered line of a unified diff. */
@@ -32,6 +32,9 @@ interface DiffLine {
   before: string;
   after: string;
 }
+
+/** Reading stops being possible well before this; rendering stops here. */
+const MAX_DIFF_LINES = 3000;
 
 const STATUS_LABEL: Record<string, string> = {
   A: 'ajouté',
@@ -93,6 +96,12 @@ const STATUS_LABEL: Record<string, string> = {
               }
             </button>
           }
+          @if (rowsCapped()) {
+            <p class="dm-note">
+              affichage limité à {{ rows().length }} lignes — replie des dossiers pour voir le
+              reste.
+            </p>
+          }
           @if (truncated()) {
             <p class="dm-note">arborescence tronquée — {{ total() }} fichiers au total.</p>
           }
@@ -119,6 +128,9 @@ const STATUS_LABEL: Record<string, string> = {
               </div>
             }
           </div>
+          @if (linesCapped()) {
+            <p class="dm-note">diff tronqué aux {{ maxLines }} premières lignes.</p>
+          }
         }
       </section>
     </div>
@@ -145,6 +157,9 @@ export class DiffModalComponent implements OnInit {
   readonly diffError = signal('');
   readonly tooLarge = signal(false);
   readonly lines = signal<DiffLine[]>([]);
+  readonly linesCapped = signal(false);
+
+  readonly maxLines = MAX_DIFF_LINES;
 
   readonly changed = computed(() => this.files().filter((f) => f.status));
   readonly changedCount = computed(() => this.changed().length);
@@ -159,6 +174,7 @@ export class DiffModalComponent implements OnInit {
 
   readonly tree = computed(() => buildTree(this.files()));
   readonly rows = computed(() => flatten(this.tree(), this.expanded()));
+  readonly rowsCapped = computed(() => this.rows().length >= MAX_ROWS);
 
   readonly statusLabel = computed(() => {
     const f = this.files().find((x) => x.path === this.selected());
@@ -234,7 +250,14 @@ export class DiffModalComponent implements OnInit {
       this.tooLarge.set(true);
       return;
     }
-    this.lines.set(parseUnifiedDiff(r.diff ?? ''));
+    /*
+     * The daemon already refuses to send more than 400 kB, but 400 kB of diff
+     * is still around ten thousand lines and three DOM nodes each. Reading is
+     * capped where reading stops being possible anyway.
+     */
+    const parsed = parseUnifiedDiff(r.diff ?? '');
+    this.linesCapped.set(parsed.length > MAX_DIFF_LINES);
+    this.lines.set(parsed.slice(0, MAX_DIFF_LINES));
   }
 }
 
