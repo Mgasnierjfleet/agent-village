@@ -28,6 +28,9 @@ import {
 	removeTemplate,
 	discoverIn,
 	importFrom,
+	installInto,
+	listInWorktree,
+	removeFromWorktree,
 } from '../model/agents.mjs';
 
 export const DEFAULT_PORT = 7787;
@@ -295,6 +298,50 @@ async function handleMessage(msg, { db, root, ptys, pool, reaper, onStopRequest 
 					root,
 					log: (m) => process.stdout.write(`${m}\n`),
 				});
+
+			/*
+			 * A manager's own subagents, changed while it is already at work.
+			 *
+			 * Claude Code loads `.claude/agents` at session start and does not
+			 * watch it, so writing the file changes nothing until the session is
+			 * restarted. `manager:reload` exists for exactly that, and the UI says
+			 * so rather than letting the change look applied when it is not.
+			 */
+			case 'manager:agents': {
+				const ctx = worktreeOf(msg.managerId);
+				if (!ctx.ok) return ctx;
+				return {
+					ok: true,
+					installed: listInWorktree(ctx.m.worktreePath),
+					available: listTemplates().map((t) => ({
+						name: t.name,
+						description: t.description,
+						model: t.model,
+						color: t.color,
+					})),
+				};
+			}
+			case 'manager:agentAdd': {
+				const ctx = worktreeOf(msg.managerId);
+				if (!ctx.ok) return ctx;
+				const r = installInto(ctx.m.worktreePath, [msg.name]);
+				if (!r.ok) return r;
+				if (!r.installed.length) return { ok: false, error: 'modèle introuvable' };
+				return { ok: true, installed: r.installed, needsReload: true };
+			}
+			case 'manager:agentRemove': {
+				const ctx = worktreeOf(msg.managerId);
+				if (!ctx.ok) return ctx;
+				const r = removeFromWorktree(ctx.m.worktreePath, msg.name);
+				return r.ok ? { ok: true, needsReload: true } : r;
+			}
+			case 'manager:reload': {
+				// Stop then resume: a new process, the same conversation, and a
+				// fresh read of `.claude/agents`.
+				const stopped = stopManager({ db, ptys, managerId: msg.managerId });
+				if (!stopped.ok) return stopped;
+				return await wakeManager({ db, ptys, managerId: msg.managerId });
+			}
 
 			// ------------------------------------------------ subagent templates
 			case 'agent:list':

@@ -157,6 +157,50 @@ test('installing nothing is not an error', async () => {
 	assert.deepEqual(mod.installInto(scratch(), undefined), { ok: true, installed: [] });
 });
 
+// ------------------------------------------------- changing a live manager
+
+test('a manager’s subagents can be listed, added to and taken away', async () => {
+	const home = scratch();
+	process.env.USERPROFILE = home;
+	process.env.HOME = home;
+	const mod = await import(`../src/model/agents.mjs?live=${Date.now()}`);
+
+	mod.saveTemplate({ name: 'relecteur', description: 'relit', body: 'a' });
+	mod.saveTemplate({ name: 'archi', description: 'conçoit', body: 'b' });
+
+	const wt = scratch();
+	assert.deepEqual(mod.listInWorktree(wt), [], 'un workspace neuf n’a aucun sous-agent');
+
+	mod.installInto(wt, ['relecteur', 'archi']);
+	assert.deepEqual(
+		mod.listInWorktree(wt).map((a) => a.name),
+		['archi', 'relecteur'],
+		'triés, pour que la liste ne saute pas à chaque lecture',
+	);
+
+	assert.equal(mod.removeFromWorktree(wt, 'archi').ok, true);
+	assert.deepEqual(
+		mod.listInWorktree(wt).map((a) => a.name),
+		['relecteur'],
+	);
+
+	// Taking one away from a manager must not touch the library.
+	assert.ok(mod.getTemplate('archi'), 'le modèle survit au retrait');
+});
+
+test('removing refuses a name that would escape the workspace', async () => {
+	const mod = await import(`../src/model/agents.mjs?esc=${Date.now()}`);
+	const wt = scratch();
+	const r = mod.removeFromWorktree(wt, '../../../village.db');
+	assert.equal(r.ok, false);
+	assert.match(r.error, /nom invalide/);
+});
+
+test('removing something that was never there is not an error', async () => {
+	const mod = await import(`../src/model/agents.mjs?gone=${Date.now()}`);
+	assert.equal(mod.removeFromWorktree(scratch(), 'jamais-installe').ok, true);
+});
+
 // -------------------------------------------------------------- discover
 
 test('a repository’s own agents can be found and adopted', async () => {

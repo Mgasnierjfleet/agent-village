@@ -28,6 +28,7 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FitAddon } from '@xterm/addon-fit';
 import { Terminal } from '@xterm/xterm';
 import { DiffModalComponent } from './diff-modal';
+import { ManagerAgentsComponent } from './manager-agents';
 import type { AttachReply, DismissReply, Manager } from './protocol';
 import { VillageService } from './village.service';
 
@@ -43,7 +44,7 @@ const THEME = {
 @Component({
   selector: 'app-terminal',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [DiffModalComponent],
+  imports: [DiffModalComponent, ManagerAgentsComponent],
   host: {
     class: 'term-panel',
     '[hidden]': '!current()',
@@ -57,6 +58,9 @@ const THEME = {
       <button class="term-diff" type="button" title="ce que ce manager a changé" (click)="openDiff()">
         diff
       </button>
+      <button class="term-agents" type="button" title="ses sous-agents" (click)="toggleAgents()">
+        sous-agents
+      </button>
       <button class="term-dismiss" type="button" title="supprimer le workspace" (click)="dismiss()">
         congédier
       </button>
@@ -65,6 +69,9 @@ const THEME = {
         ×
       </button>
     </header>
+    @if (showAgents() && current()) {
+      <app-manager-agents [managerId]="current()!" (close)="showAgents.set(false)" />
+    }
     <div class="term-host" #host></div>
     <footer class="term-hint">
       La session continue quand tu fermes — ce panneau n’est qu’une fenêtre.
@@ -85,6 +92,7 @@ export class TerminalComponent implements AfterViewInit, OnDestroy {
   readonly live = signal(false);
   /** The full-screen diff explorer, opened by the button in the header. */
   readonly showDiff = signal(false);
+  readonly showAgents = signal(false);
 
   private term: Terminal | null = null;
   private fit: FitAddon | null = null;
@@ -129,6 +137,7 @@ export class TerminalComponent implements AfterViewInit, OnDestroy {
     this.current.set(manager.id);
     this.title.set(manager.mission ?? manager.title ?? manager.id);
     this.showDiff.set(false);
+    this.showAgents.set(false);
     this.term?.reset();
 
     const r = await this.village.send<AttachReply>({
@@ -170,6 +179,10 @@ export class TerminalComponent implements AfterViewInit, OnDestroy {
   /** The explorer owns the reading; this only opens it. */
   openDiff(): void {
     if (this.current()) this.showDiff.set(true);
+  }
+
+  toggleAgents(): void {
+    if (this.current()) this.showAgents.update((v) => !v);
   }
 
   stop(): void {

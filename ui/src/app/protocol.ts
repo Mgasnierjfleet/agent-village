@@ -113,6 +113,10 @@ export type OutboundMessage =
   | { type: 'society:add'; target: string }
   | { type: 'society:remove'; id: string }
   | { type: 'manager:hire'; societyId: string; mission: string; agents?: string[] }
+  | { type: 'manager:agents'; managerId: string }
+  | { type: 'manager:agentAdd'; managerId: string; name: string }
+  | { type: 'manager:agentRemove'; managerId: string; name: string }
+  | { type: 'manager:reload'; managerId: string }
   | { type: 'agent:list' }
   | { type: 'agent:get'; name: string }
   | { type: 'agent:save'; agent: AgentTemplate }

@@ -166,6 +166,46 @@ export function installInto(worktreePath, names) {
 	return { ok: true, installed };
 }
 
+/** What a manager currently has in its workspace. */
+export function listInWorktree(worktreePath) {
+	const dir = path.join(worktreePath, '.claude', 'agents');
+	try {
+		return fs
+			.readdirSync(dir)
+			.filter((f) => f.endsWith('.md'))
+			.map((f) => {
+				try {
+					const t = readOne(path.join(dir, f));
+					return { name: t.name, description: t.description, model: t.model, color: t.color };
+				} catch {
+					return null;
+				}
+			})
+			.filter(Boolean)
+			.sort((a, b) => a.name.localeCompare(b.name));
+	} catch {
+		return [];
+	}
+}
+
+/** Take a subagent away from a manager. The template itself is untouched. */
+export function removeFromWorktree(worktreePath, name) {
+	if (!validName(name)) return { ok: false, error: 'nom invalide' };
+	const file = path.join(worktreePath, '.claude', 'agents', `${name}.md`);
+	// The name is validated, but the path is rebuilt and re-checked anyway:
+	// this one deletes a file inside the user's workspace.
+	const root = path.resolve(worktreePath);
+	if (!path.resolve(file).startsWith(root + path.sep)) {
+		return { ok: false, error: 'chemin hors du workspace' };
+	}
+	try {
+		fs.rmSync(file, { force: true });
+	} catch (e) {
+		return { ok: false, error: String(e?.message ?? e) };
+	}
+	return { ok: true };
+}
+
 /**
  * Read agent definitions a repository already carries.
  *

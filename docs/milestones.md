@@ -34,7 +34,7 @@ Taille relative : **S** = quelques fichiers, mécanique · **M** = logique nouve
 | M8 — Blocages et notifications | ✅ clos | couvert par M1/M6 |
 | M9 — Fin de mission et résilience | ✅ clos | vérifié en conditions réelles |
 
-**198 tests verts** — 135 dans `npm test`, 12 dans `npm run test:pty`, 51 dans `npm --prefix ui test`. La suite PTY est séparée parce que node-pty laisse des handles ouverts sous Windows et empêchait le processus de se terminer.
+**201 tests verts** — 138 dans `npm test`, 12 dans `npm run test:pty`, 51 dans `npm --prefix ui test`. La suite PTY est séparée parce que node-pty laisse des handles ouverts sous Windows et empêchait le processus de se terminer.
 
 Le décompte suit les décisions plutôt que la taille du code : il monte quand une règle est encodée, il redescend quand une règle disparaît. Le retrait des sessions externes en a supprimé plus qu’il n’en a ajouté, ce qui est le signe attendu quand un correctif enlève du produit au lieu d’en rajouter.
 
@@ -260,6 +260,12 @@ Un menu de gauche apparaît, avec deux vues : **Village** et **Sous-agents**. La
 **Import depuis une société.** La plupart des projets qui utilisent des sous-agents en ont déjà de bons — 6 dans `capacitor-hsh`, 4 dans `calame`. On les adopte d'un clic plutôt que de les retaper.
 
 **Le nom est validé, jamais échappé** : il devient un nom de fichier *et* l'identifiant sur lequel Claude Code fait la correspondance. `../../evil` est refusé avant que rien n'atteigne le disque.
+
+**Ajouter ou retirer un sous-agent à un manager déjà au travail**, depuis le panneau du terminal. Avec une réserve qui change tout, et qui est **vérifiée en documentation avant d'être codée** : Claude Code lit `.claude/agents` **au démarrage de la session** et ne surveille jamais le dossier ensuite. Écrire le fichier ne change donc rien tant que la session n'est pas relancée.
+
+Le panneau refuse de faire semblant : chaque modification lève un bandeau ambre portant le bouton qui l'applique réellement — `manager:reload`, soit un arrêt suivi d'un `--resume`, donc un nouveau processus et la même conversation. **Un contrôle qui ne fait silencieusement rien est pire que pas de contrôle.**
+
+Retirer un sous-agent à un manager ne touche pas le modèle dans la bibliothèque, et c'est testé.
 
 Une correction au passage : `AGENTS_DIR` était figé au chargement du module. Un test qui redirige `HOME` obtenait une copie neuve du module tandis que `hiring.mjs` gardait l'ancienne — les modèles étaient écrits dans un dossier et lus dans un autre. La résolution est devenue paresseuse, ce qui supprime la classe entière de problème.
 
