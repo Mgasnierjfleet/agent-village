@@ -188,7 +188,20 @@ form.hire button:disabled { opacity: 0.55; cursor: default; }
 
 /* ----------------------------------------------------------------- shell */
 
-#shell { display: flex; align-items: stretch; min-height: calc(100vh - 45px); }
+/*
+ * `position: relative` is load-bearing.
+ *
+ * The society panel floats over the map with `position: absolute`, and without
+ * a positioned ancestor here its `top: 0` resolves against the page — which
+ * put it underneath the sticky header rather than beside the map. The shell
+ * starts below the header, so anchoring to it is what "over the map" means.
+ */
+#shell {
+	position: relative;
+	display: flex;
+	align-items: stretch;
+	min-height: calc(100vh - 45px);
+}
 
 #sidebar {
 	flex: 0 0 auto;
