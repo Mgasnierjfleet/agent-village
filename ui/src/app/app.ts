@@ -323,7 +323,8 @@ export class App {
       return;
     }
 
-    void this.terminal().open(m);
+    const society = this.societies().find((s) => s.managers.some((x) => x.id === m.id));
+    void this.terminal().open(m, society?.name ?? '');
   }
 
   private say(text: string, kind: NoticeKind): void {

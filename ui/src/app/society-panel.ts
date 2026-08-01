@@ -21,9 +21,12 @@ import { VillageService } from './village.service';
   host: { class: 'sp-panel' },
   template: `
     <header>
+      <span class="sp-kicker">Société sélectionnée</span>
       <h2>{{ society().name }}</h2>
       <span class="sp-branch">{{ society().defaultBranch }}</span>
-      <button class="sp-close" type="button" (click)="close.emit()">×</button>
+      <button class="sp-close" type="button" title="fermer ce panneau" (click)="close.emit()">
+        ✕ Fermer
+      </button>
     </header>
     <p class="sp-path">{{ society().repoPath }}</p>
 

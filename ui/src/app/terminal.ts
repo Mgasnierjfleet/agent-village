@@ -51,6 +51,10 @@ const THEME = {
   },
   template: `
     <header>
+      <!-- Which society this manager belongs to: the mission alone never said. -->
+      @if (societyName()) {
+        <span class="term-soc">{{ societyName() }}</span>
+      }
       <span class="term-title">{{ title() }}</span>
       <span class="term-live" [class.on]="live()">{{
         live() ? 'session vivante' : 'session terminée'
@@ -89,6 +93,7 @@ export class TerminalComponent implements AfterViewInit, OnDestroy {
 
   readonly current = signal<string | null>(null);
   readonly title = signal('');
+  readonly societyName = signal('');
   readonly live = signal(false);
   /** The full-screen diff explorer, opened by the button in the header. */
   readonly showDiff = signal(false);
@@ -133,9 +138,10 @@ export class TerminalComponent implements AfterViewInit, OnDestroy {
     this.term = null;
   }
 
-  async open(manager: Manager): Promise<void> {
+  async open(manager: Manager, societyName = ''): Promise<void> {
     this.current.set(manager.id);
     this.title.set(manager.mission ?? manager.title ?? manager.id);
+    this.societyName.set(societyName);
     this.showDiff.set(false);
     this.showAgents.set(false);
     this.term?.reset();
