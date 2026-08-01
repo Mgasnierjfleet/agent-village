@@ -127,19 +127,76 @@ describe('la disposition du village', () => {
     expect(hash('abc')).toBeLessThanOrEqual(1);
   });
 
-  it('donne une cabane par worktree, pas par manager', () => {
+  it('donne un bureau par worktree, pas par manager', () => {
     const m1 = manager('m1', 'village/a');
     const m2 = manager('m2', 'village/b');
-    // Two managers, same directory: one hut.
+    // Two managers, same directory: one desk.
     m2.worktreePath = m1.worktreePath;
     const map = layout([society('s', [m1, m2])]);
-    expect(map.plots[0].huts.length).toBe(1);
-    expect(map.plots[0].agents.filter((a) => a.big).length).toBe(2);
+    expect(map.offices[0].desks.length).toBe(1);
+    expect(map.offices[0].agents.filter((a) => a.big).length).toBe(2);
+  });
+
+  /*
+   * Everyone working on a repository is inside its office. A desk that landed
+   * outside the walls would put an agent on the grass, which is exactly what
+   * the room is meant to say cannot happen.
+   */
+  it('garde tous les postes et tous les agents à l’intérieur des murs', () => {
+    const society4 = society(
+      's',
+      ['a', 'b', 'c', 'd', 'e'].map((n) => manager(`m${n}`, `village/${n}`, [subagent(`s${n}`)])),
+    );
+    const office = layout([society4]).offices[0];
+
+    for (const desk of office.desks) {
+      expect(desk.x).toBeGreaterThanOrEqual(office.x);
+      expect(desk.y).toBeGreaterThanOrEqual(office.y);
+      expect(desk.x).toBeLessThan(office.x + office.w);
+      expect(desk.y).toBeLessThan(office.y + office.h);
+    }
+    for (const a of office.agents) {
+      expect(a.x).toBeGreaterThanOrEqual(office.x);
+      expect(a.y).toBeGreaterThanOrEqual(office.y);
+      expect(a.x).toBeLessThan(office.x + office.w);
+      expect(a.y).toBeLessThan(office.y + office.h);
+    }
+  });
+
+  it('agrandit le bureau quand il y a plus de postes', () => {
+    const small = layout([society('s', [manager('m1', 'village/a')])]).offices[0];
+    const big = layout([
+      society(
+        's',
+        ['a', 'b', 'c', 'd', 'e', 'f'].map((n) => manager(`m${n}`, `village/${n}`)),
+      ),
+    ]).offices[0];
+    expect(big.h).toBeGreaterThan(small.h);
+  });
+
+  it('les bureaux ne se chevauchent jamais', () => {
+    const map = layout(['a', 'b', 'c', 'd', 'e'].map((n) => society(n, [manager(`m${n}`, 'v/x')])));
+    for (let i = 0; i < map.offices.length; i++) {
+      for (let j = i + 1; j < map.offices.length; j++) {
+        const A = map.offices[i];
+        const B = map.offices[j];
+        const apart =
+          A.x + A.w <= B.x || B.x + B.w <= A.x || A.y + A.h <= B.y || B.y + B.h <= A.y;
+        expect(apart).toBe(true);
+      }
+    }
+  });
+
+  it('un bureau vide reste une pièce', () => {
+    const office = layout([society('vide', [])]).offices[0];
+    expect(office.w).toBeGreaterThan(0);
+    expect(office.h).toBeGreaterThan(0);
+    expect(office.desks.length).toBe(0);
   });
 
   it('place les sous-agents autour de leur manager', () => {
     const map = layout([society('s', [manager('m1', 'village/a', [subagent('s1'), subagent('s2')])])]);
-    const agents = map.plots[0].agents;
+    const agents = map.offices[0].agents;
     expect(agents.length).toBe(3);
     expect(agents.filter((a) => !a.big).length).toBe(2);
     // A subagent belongs to its manager, and clicking it opens that terminal.
@@ -147,7 +204,7 @@ describe('la disposition du village', () => {
   });
 
   it('grandit le monde avec le nombre de sociétés', () => {
-    const one = layout([society('a', [])]);
+    const one = layout([society("a", [])]);
     const many = layout(['a', 'b', 'c', 'd'].map((n) => society(n, [])));
     expect(many.width).toBeGreaterThanOrEqual(one.width);
     expect(many.height).toBeGreaterThan(one.height);
@@ -156,20 +213,20 @@ describe('la disposition du village', () => {
   it('marque la société bloquée quand un de ses agents l’est', () => {
     const m = manager('m1', 'village/a');
     m.blocker = { kind: 'permission', label: 'curl *', hash: 'h' };
-    expect(layout([society('s', [m])]).plots[0].blocked).toBe(true);
-    expect(layout([society('s', [manager('m2', 'village/b')])]).plots[0].blocked).toBe(false);
+    expect(layout([society('s', [m])]).offices[0].blocked).toBe(true);
+    expect(layout([society('s', [manager('m2', 'village/b')])]).offices[0].blocked).toBe(false);
   });
 });
 
 describe('le clic sur un personnage', () => {
   const map = layout([society('s', [manager('m1', 'village/a', [subagent('s1')])])]);
-  const mgr = map.plots[0].agents.find((a) => a.big)!;
+  const mgr = map.offices[0].agents.find((a) => a.big)!;
 
   it('trouve le personnage sous le point', () => {
     expect(agentAt(map, { x: mgr.x + 2, y: mgr.y + 2 })?.id).toBe(mgr.id);
   });
 
-  it('ne trouve rien sur l’herbe', () => {
+  it('ne trouve rien sur le plancher vide', () => {
     expect(agentAt(map, { x: mgr.x - 200, y: mgr.y - 200 })).toBeNull();
   });
 

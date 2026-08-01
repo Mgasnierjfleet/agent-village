@@ -1,19 +1,31 @@
 /**
  * Where everything stands on the map.
  *
- * Laid out from the world the daemon sends, and laid out *deterministically*:
- * the same fleet must produce the same map on every tick, or the village would
- * shuffle itself once a second. Nothing here is random — variation comes from
- * hashing an id, which is stable for the life of an agent.
+ * A society is an OFFICE, and everyone who works on that repository is inside
+ * it: one desk per worktree, the manager at it, its subagents at the small
+ * desks beside. Outdoors is only what lies between offices.
+ *
+ * Laid out *deterministically*: the daemon rebuilds and resends the world
+ * every second, so anything that depended on chance would reshuffle the
+ * village at 1 Hz. Variation comes from hashing an id, which is stable for the
+ * life of an agent.
  */
 import { TILE } from './sprites';
 import type { Manager, Society, Subagent } from '../protocol';
 
-/** A society compound, in tiles. Wide enough for a house and a few huts. */
-export const PLOT_W = 20;
-export const PLOT_H = 15;
-/** Compounds per row before wrapping down. */
-export const PLOTS_PER_ROW = 3;
+/** Interior geometry, in tiles. */
+export const WALL = 1;
+/** How much room one worktree's desk cluster takes. */
+export const POD_W = 7;
+export const POD_H = 6;
+/** Desks per row before the office grows downwards instead of sideways. */
+export const PODS_PER_ROW = 3;
+/** An empty office still needs to look like a room. */
+export const MIN_PODS_W = 2;
+export const MIN_PODS_H = 1;
+/** Space between offices, so they read as separate buildings. */
+export const GAP = 3;
+export const OFFICES_PER_ROW = 2;
 
 export interface AgentSpot {
   id: string;
@@ -23,28 +35,30 @@ export interface AgentSpot {
   state: string;
   color: string;
   blocked: boolean;
-  /** Manager characters are drawn larger than their subagents. */
   big: boolean;
   driveable: boolean;
   x: number;
   y: number;
 }
 
-export interface HutSpot {
+export interface DeskSpot {
   key: string;
   branch: string;
   x: number;
   y: number;
+  /** Small desks for the subagents working under this manager. */
+  side: { x: number; y: number }[];
 }
 
-export interface Plot {
+export interface Office {
   id: string;
   name: string;
+  /** Outer bounds including walls, in world pixels. */
   x: number;
   y: number;
   w: number;
   h: number;
-  huts: HutSpot[];
+  desks: DeskSpot[];
   agents: AgentSpot[];
   blocked: boolean;
 }
@@ -52,7 +66,7 @@ export interface Plot {
 export interface MapLayout {
   width: number;
   height: number;
-  plots: Plot[];
+  offices: Office[];
 }
 
 /** Stable pseudo-random from a string, so decoration never moves. */
@@ -68,7 +82,7 @@ export function hash(key: string): number {
 const px = (tiles: number) => tiles * TILE;
 
 /** Group a society's managers by the worktree they work in. */
-function worktreesOf(society: Society): { key: string; branch: string; managers: Manager[] }[] {
+export function worktreesOf(society: Society): { key: string; branch: string; managers: Manager[] }[] {
   const groups = new Map<string, { key: string; branch: string; managers: Manager[] }>();
   for (const m of society.managers) {
     const key = (m.worktreePath ?? m.branch ?? m.id).toLowerCase();
@@ -82,82 +96,112 @@ function worktreesOf(society: Society): { key: string; branch: string; managers:
   return [...groups.values()];
 }
 
+/** Interior size in tiles, grown to fit the desks it must hold. */
+export function officeTiles(podCount: number): { w: number; h: number } {
+  const cols = Math.max(MIN_PODS_W, Math.min(PODS_PER_ROW, Math.max(1, podCount)));
+  const rows = Math.max(MIN_PODS_H, Math.ceil(Math.max(1, podCount) / PODS_PER_ROW));
+  return { w: cols * POD_W + WALL * 2, h: rows * POD_H + WALL * 2 + 2 };
+}
+
 export function layout(societies: Society[]): MapLayout {
-  const plots: Plot[] = [];
-  const cols = Math.min(PLOTS_PER_ROW, Math.max(1, societies.length));
-  const rows = Math.max(1, Math.ceil(societies.length / cols));
+  const offices: Office[] = [];
 
-  societies.forEach((society, i) => {
-    const col = i % cols;
-    const row = Math.floor(i / cols);
-    const ox = px(col * PLOT_W);
-    const oy = px(row * PLOT_H);
+  // Every office in a row shares that row's height, so the map stays a grid.
+  const sized = societies.map((s) => ({ society: s, pods: worktreesOf(s), }));
+  const rowsOf: { society: Society; pods: ReturnType<typeof worktreesOf> }[][] = [];
+  for (let i = 0; i < sized.length; i += OFFICES_PER_ROW) {
+    rowsOf.push(sized.slice(i, i + OFFICES_PER_ROW));
+  }
 
-    const huts: HutSpot[] = [];
-    const agents: AgentSpot[] = [];
-    let blocked = false;
+  let cursorY = GAP;
+  let widest = 0;
 
-    worktreesOf(society).forEach((wt, wi) => {
-      /*
-       * Huts run along a row below the house and wrap. Three fit across a
-       * compound; a fourth starts a second line rather than overflowing into
-       * the neighbour's plot.
-       */
-      const hx = ox + px(2 + (wi % 3) * 6);
-      const hy = oy + px(6 + Math.floor(wi / 3) * 5);
-      huts.push({ key: wt.key, branch: wt.branch, x: hx, y: hy });
+  for (const row of rowsOf) {
+    const dims = row.map((r) => officeTiles(r.pods.length));
+    const rowH = Math.max(...dims.map((d) => d.h));
+    let cursorX = GAP;
 
-      wt.managers.forEach((m, mi) => {
-        const isBlocked = Boolean(m.blocker);
-        blocked ||= isBlocked;
-        // The manager stands in front of its hut's door.
-        agents.push({
-          id: `m:${m.id}`,
-          managerId: m.id,
-          name: m.title ?? m.mission ?? m.sessionId.slice(0, 8),
-          state: m.state,
-          color: m.color,
-          blocked: isBlocked,
-          big: true,
-          driveable: m.driveable,
-          x: hx + px(1) + mi * px(2),
-          y: hy + px(2.2),
-        });
+    row.forEach(({ society, pods }, i) => {
+      const dim = dims[i];
+      const ox = px(cursorX);
+      const oy = px(cursorY);
 
-        m.subagents.forEach((a: Subagent, ai) => {
-          const isSubBlocked = Boolean(a.blocker);
-          blocked ||= isSubBlocked;
-          // Fanned out beside the manager, wrapping every four.
+      const desks: DeskSpot[] = [];
+      const agents: AgentSpot[] = [];
+      let blocked = false;
+
+      pods.forEach((wt, pi) => {
+        const col = pi % PODS_PER_ROW;
+        const prow = Math.floor(pi / PODS_PER_ROW);
+        // +2 vertically: the back wall band sits above the usable floor.
+        const dx = ox + px(WALL + col * POD_W + 0.5);
+        const dy = oy + px(WALL + 2 + prow * POD_H + 0.5);
+
+        const side = [0, 1, 2, 3].map((n) => ({
+          x: dx + px(0.3 + (n % 2) * 1.8),
+          y: dy + px(2.4 + Math.floor(n / 2) * 1.6),
+        }));
+        desks.push({ key: wt.key, branch: wt.branch, x: dx, y: dy, side });
+
+        wt.managers.forEach((m, mi) => {
+          const isBlocked = Boolean(m.blocker);
+          blocked ||= isBlocked;
+          // Standing at the desk, just below the monitor.
           agents.push({
-            id: `a:${m.id}:${a.id}`,
+            id: `m:${m.id}`,
             managerId: m.id,
-            name: a.name,
-            state: a.state,
-            color: a.color,
-            blocked: isSubBlocked,
-            big: false,
-            driveable: false,
-            x: hx + px(2.6) + (ai % 4) * px(1.1),
-            y: hy + px(3.4) + Math.floor(ai / 4) * px(1.2),
+            name: m.title ?? m.mission ?? m.sessionId.slice(0, 8),
+            state: m.state,
+            color: m.color,
+            blocked: isBlocked,
+            big: true,
+            driveable: m.driveable,
+            x: dx + px(0.6) + mi * px(1.6),
+            y: dy + px(0.9),
+          });
+
+          m.subagents.forEach((a: Subagent, ai) => {
+            const isSubBlocked = Boolean(a.blocker);
+            blocked ||= isSubBlocked;
+            const seat = side[ai % side.length];
+            // Past four subagents they stack slightly rather than leave the pod.
+            const overflow = Math.floor(ai / side.length);
+            agents.push({
+              id: `a:${m.id}:${a.id}`,
+              managerId: m.id,
+              name: a.name,
+              state: a.state,
+              color: a.color,
+              blocked: isSubBlocked,
+              big: false,
+              driveable: false,
+              x: seat.x + overflow * px(0.35),
+              y: seat.y - px(0.3) + overflow * px(0.2),
+            });
           });
         });
       });
+
+      offices.push({
+        id: society.id,
+        name: society.name,
+        x: ox,
+        y: oy,
+        w: px(dim.w),
+        h: px(rowH),
+        desks,
+        agents,
+        blocked,
+      });
+
+      cursorX += dim.w + GAP;
+      widest = Math.max(widest, cursorX);
     });
 
-    plots.push({
-      id: society.id,
-      name: society.name,
-      x: ox,
-      y: oy,
-      w: px(PLOT_W),
-      h: px(PLOT_H),
-      huts,
-      agents,
-      blocked,
-    });
-  });
+    cursorY += rowH + GAP;
+  }
 
-  return { width: px(cols * PLOT_W), height: px(rows * PLOT_H), plots };
+  return { width: px(Math.max(widest, 1) + GAP), height: px(cursorY + GAP), offices };
 }
 
 /**
@@ -172,8 +216,8 @@ export function agentAt(
   size = TILE,
 ): AgentSpot | null {
   let hit: AgentSpot | null = null;
-  for (const plot of map.plots) {
-    for (const a of plot.agents) {
+  for (const office of map.offices) {
+    for (const a of office.agents) {
       const w = a.big ? size * 1.5 : size;
       const h = a.big ? size * 1.5 : size;
       if (point.x >= a.x && point.x <= a.x + w && point.y >= a.y && point.y <= a.y + h) hit = a;

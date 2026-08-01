@@ -27,7 +27,7 @@ import {
 } from '@angular/core';
 import type { Manager, Society } from './protocol';
 import { type Camera, centreOn, clamp, edgePush, step } from './pixel/camera';
-import { type AgentSpot, type MapLayout, agentAt, hash, layout } from './pixel/layout';
+import { type AgentSpot, type MapLayout, type Office, agentAt, hash, layout } from './pixel/layout';
 import { TILE, type SpriteSet, buildSprites } from './pixel/sprites';
 
 /** World pixels per screen pixel. Pixel art wants an integer. */
@@ -186,7 +186,7 @@ export class VillageCanvasComponent implements AfterViewInit, OnDestroy {
     }
 
     // The first frame with a real map is the one worth centring on.
-    if (!this.centred && this.map().plots.length) {
+    if (!this.centred && this.map().offices.length) {
       this.centred = true;
       this.cam = centreOn(
         { x: this.map().width / 2, y: this.map().height / 2 },
@@ -233,26 +233,65 @@ export class VillageCanvasComponent implements AfterViewInit, OnDestroy {
       }
     }
 
-    for (const plot of map.plots) {
-      // Decoration first, so nothing important hides behind a tree.
-      for (let i = 0; i < 6; i++) {
-        const n = hash(`${plot.id}-tree-${i}`);
-        const tx = plot.x + TILE + n * (plot.w - TILE * 3);
-        const ty = plot.y + TILE * 11 + hash(`${plot.id}-ty-${i}`) * TILE * 3;
-        ctx.drawImage(sp.tree, Math.round(tx), Math.round(ty));
-      }
+    for (const office of map.offices) {
+      this.room(ctx, sp, office);
+    }
+  }
 
-      ctx.drawImage(sp.house, plot.x + TILE, plot.y + TILE);
-      this.label(ctx, plot.name, plot.x + TILE, plot.y + TILE - 4, plot.blocked ? '#f5a524' : '#e6eaf2');
+  /** One office: floor, walls, desks, then the people at them. */
+  private room(ctx: CanvasRenderingContext2D, sp: SpriteSet, office: Office): void {
+    const cols = Math.round(office.w / TILE);
+    const rows = Math.round(office.h / TILE);
 
-      for (const hut of plot.huts) {
-        ctx.drawImage(sp.hut, hut.x, hut.y);
-        this.label(ctx, shortBranch(hut.branch), hut.x, hut.y - 3, '#9fb0c8', 5);
+    // Floor, inset by the wall band.
+    for (let ty = 1; ty < rows; ty++) {
+      for (let tx = 0; tx < cols; tx++) {
+        const n = hash(`${office.id}-f-${tx}-${ty}`);
+        ctx.drawImage(sp.floor[n > 0.5 ? 1 : 0], office.x + tx * TILE, office.y + ty * TILE);
       }
+    }
 
-      for (const a of plot.agents) {
-        this.character(ctx, sp, a);
+    // Back wall along the top, with a window every few tiles.
+    for (let tx = 0; tx < cols; tx++) {
+      ctx.drawImage(sp.wallBack, office.x + tx * TILE, office.y);
+      if (tx > 1 && tx < cols - 2 && tx % 4 === 2) {
+        ctx.drawImage(sp.window, office.x + tx * TILE, office.y);
       }
+    }
+    // Side and bottom bands, so the room is visibly enclosed.
+    for (let ty = 1; ty < rows; ty++) {
+      ctx.drawImage(sp.wallSide, office.x, office.y + ty * TILE);
+      ctx.drawImage(sp.wallSide, office.x + (cols - 1) * TILE, office.y + ty * TILE);
+    }
+    for (let tx = 0; tx < cols; tx++) {
+      ctx.drawImage(sp.wallSide, office.x + tx * TILE, office.y + (rows - 1) * TILE);
+    }
+
+    // The board carries the society's name, hung on the back wall.
+    ctx.drawImage(sp.board, office.x + TILE, office.y + 2);
+    this.label(
+      ctx,
+      office.name,
+      office.x + TILE + 3,
+      office.y + 12,
+      office.blocked ? '#f5a524' : '#1a1f2a',
+      6,
+    );
+
+    // A plant in each lower corner: a room with nothing in it reads as unbuilt.
+    ctx.drawImage(sp.plant, office.x + TILE, office.y + office.h - TILE * 2.2);
+    ctx.drawImage(sp.plant, office.x + office.w - TILE * 2, office.y + office.h - TILE * 2.2);
+
+    for (const desk of office.desks) {
+      ctx.drawImage(sp.desk, Math.round(desk.x), Math.round(desk.y));
+      this.label(ctx, shortBranch(desk.branch), Math.round(desk.x), Math.round(desk.y) - 2, '#9fb0c8', 5);
+      for (const seat of desk.side) {
+        ctx.drawImage(sp.deskSmall, Math.round(seat.x), Math.round(seat.y));
+      }
+    }
+
+    for (const a of office.agents) {
+      this.character(ctx, sp, a);
     }
   }
 

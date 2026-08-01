@@ -33,6 +33,11 @@ const PALETTE: Record<string, string> = {
   S: '#e0cfae',
   k: '#2a2f3a', // dark outline
   y: '#e6c34a',
+  // interior
+  f: '#7a5a3c', // floor plank
+  F: '#8a6845',
+  p: '#3a4152', // painted wall
+  P: '#464e62',
   // character
   o: '#f0c9a0', // skin
   O: '#d9a97c',
@@ -143,6 +148,192 @@ const WATER = [
   'wwwWwwwwwwwWwwww',
   'wwwwwwwwwwwwwwww',
   'wwwwwwwwwwwwwwww',
+];
+
+// -------------------------------------------------------------- interior
+
+/** Office floor: planks, two variants so a large room does not tile visibly. */
+const FLOOR_A = [
+  'ffffffffffffffff',
+  'fFFFFFFFFFFFFFFf',
+  'ffffffffffffffff',
+  'fFFFFFFFFFFFFFFf',
+  'ffffffffffffffff',
+  'ffffffffffffffff',
+  'fFFFFFFFFFFFFFFf',
+  'ffffffffffffffff',
+  'fFFFFFFFFFFFFFFf',
+  'ffffffffffffffff',
+  'ffffffffffffffff',
+  'fFFFFFFFFFFFFFFf',
+  'ffffffffffffffff',
+  'fFFFFFFFFFFFFFFf',
+  'ffffffffffffffff',
+  'ffffffffffffffff',
+];
+
+const FLOOR_B = [
+  'ffffffffffffffff',
+  'ffffffffffffffff',
+  'fFFFFFFFFFFFFFFf',
+  'ffffffffffffffff',
+  'fFFFFFFFFFFFFFFf',
+  'ffffffffffffffff',
+  'ffffffffffffffff',
+  'fFFFFFFFFFFFFFFf',
+  'ffffffffffffffff',
+  'fFFFFFFFFFFFFFFf',
+  'ffffffffffffffff',
+  'ffffffffffffffff',
+  'fFFFFFFFFFFFFFFf',
+  'ffffffffffffffff',
+  'fFFFFFFFFFFFFFFf',
+  'ffffffffffffffff',
+];
+
+/** The back wall, seen face-on the way a top-down RPG draws interiors. */
+const WALL_BACK = [
+  'pppppppppppppppp',
+  'pPPPPPPPPPPPPPPp',
+  'pPPPPPPPPPPPPPPp',
+  'pPPPPPPPPPPPPPPp',
+  'pppppppppppppppp',
+  'pPPPPPPPPPPPPPPp',
+  'pPPPPPPPPPPPPPPp',
+  'pPPPPPPPPPPPPPPp',
+  'pppppppppppppppp',
+  'pPPPPPPPPPPPPPPp',
+  'pPPPPPPPPPPPPPPp',
+  'pPPPPPPPPPPPPPPp',
+  'pppppppppppppppp',
+  'kkkkkkkkkkkkkkkk',
+  'bbbbbbbbbbbbbbbb',
+  'kkkkkkkkkkkkkkkk',
+];
+
+/** Side and front walls: a thin band, so the room reads as enclosed. */
+const WALL_SIDE = [
+  'kbbbbbbbbbbbbbbk',
+  'kbbbbbbbbbbbbbbk',
+  'kbbbbbbbbbbbbbbk',
+  'kbbbbbbbbbbbbbbk',
+  'kbbbbbbbbbbbbbbk',
+  'kbbbbbbbbbbbbbbk',
+  'kbbbbbbbbbbbbbbk',
+  'kbbbbbbbbbbbbbbk',
+  'kbbbbbbbbbbbbbbk',
+  'kbbbbbbbbbbbbbbk',
+  'kbbbbbbbbbbbbbbk',
+  'kbbbbbbbbbbbbbbk',
+  'kbbbbbbbbbbbbbbk',
+  'kbbbbbbbbbbbbbbk',
+  'kbbbbbbbbbbbbbbk',
+  'kbbbbbbbbbbbbbbk',
+];
+
+/** A window on the back wall, so a room is not a windowless box. */
+const WINDOW = [
+  'kkkkkkkkkkkkkkkk',
+  'kbbbbbbbbbbbbbbk',
+  'kbWWWWWWWWWWWWbk',
+  'kbWwwwwwwwwwwWbk',
+  'kbWwwwwwwwwwwWbk',
+  'kbWwwwbbwwwwwWbk',
+  'kbbbbbbbbbbbbbbk',
+  'kbWwwwbbwwwwwWbk',
+  'kbWwwwwwwwwwwWbk',
+  'kbWwwwwwwwwwwWbk',
+  'kbWWWWWWWWWWWWbk',
+  'kbbbbbbbbbbbbbbk',
+  'kkkkkkkkkkkkkkkk',
+  '................',
+  '................',
+  '................',
+];
+
+/**
+ * A desk, one per worktree.
+ *
+ * The monitor is what makes it read as a workstation rather than a table, and
+ * its glow is the only lit thing in the room — which is the point: this is
+ * where the work happens.
+ */
+const DESK = [
+  '..........................',
+  '.....kkkkkkkkkkkk.........',
+  '.....kllllllllllk.........',
+  '.....klWWWWWWWWlk.........',
+  '.....klWaaaaaaWlk.........',
+  '.....klWaaaaaaWlk.........',
+  '.....klWWWWWWWWlk.........',
+  '.....kllllllllllk.........',
+  '.......kkllllkk...........',
+  '........kkkkkk............',
+  'kkkkkkkkkkkkkkkkkkkkkkkkk.',
+  'kBBBBBBBBBBBBBBBBBBBBBBBk.',
+  'kBbbbbbbbbbbbbbbbbbbbbbBk.',
+  'kBBBBBBBBBBBBBBBBBBBBBBBk.',
+  'kkkkkkkkkkkkkkkkkkkkkkkkk.',
+  '.k.....................k..',
+];
+
+/** A small side desk for a subagent. */
+const DESK_S = [
+  '................',
+  '....kkkkkkkk....',
+  '....kllllllk....',
+  '....klWaaWlk....',
+  '....kllllllk....',
+  '.....kkllkk.....',
+  'kkkkkkkkkkkkkkk.',
+  'kBBBBBBBBBBBBBk.',
+  'kBbbbbbbbbbbbBk.',
+  'kkkkkkkkkkkkkkk.',
+  '.k...........k..',
+  '................',
+  '................',
+  '................',
+  '................',
+  '................',
+];
+
+const PLANT = [
+  '................',
+  '......hhh.......',
+  '....hhgggh......',
+  '...hgggggghh....',
+  '..hggghhgggh....',
+  '..hgghhhhggh....',
+  '...hgggggghh....',
+  '....hhgggh......',
+  '......ggg.......',
+  '.......g........',
+  '.....krrrk......',
+  '.....krrrk......',
+  '.....krrrk......',
+  '.....kkkkk......',
+  '................',
+  '................',
+];
+
+/** A whiteboard: the room's identity, hung on the back wall. */
+const BOARD = [
+  'kkkkkkkkkkkkkkkkkkkkkkkk',
+  'kSSSSSSSSSSSSSSSSSSSSSSk',
+  'kSllllllllllllllllllllSk',
+  'kSlllkkkkkllllkkkkllllSk',
+  'kSllllllllllllllllllllSk',
+  'kSlllkkkklllkkkkklllllSk',
+  'kSllllllllllllllllllllSk',
+  'kSlllkkkllllllllllllllSk',
+  'kSllllllllllllllllllllSk',
+  'kSSSSSSSSSSSSSSSSSSSSSSk',
+  'kkkkkkkkkkkkkkkkkkkkkkkk',
+  '................k.......',
+  '................k.......',
+  '........................',
+  '........................',
+  '........................',
 ];
 
 // --------------------------------------------------------------- objects
@@ -291,6 +482,14 @@ export interface SpriteSet {
   hut: Sprite;
   tree: Sprite;
   bubble: Sprite;
+  floor: Sprite[];
+  wallBack: Sprite;
+  wallSide: Sprite;
+  window: Sprite;
+  desk: Sprite;
+  deskSmall: Sprite;
+  plant: Sprite;
+  board: Sprite;
   /** Two walk frames per agent colour, baked lazily and cached. */
   charFor(color: string): [Sprite, Sprite];
 }
@@ -305,6 +504,14 @@ export function buildSprites(): SpriteSet {
     hut: bake(HUT),
     tree: bake(TREE),
     bubble: bake(BUBBLE),
+    floor: [bake(FLOOR_A), bake(FLOOR_B)],
+    wallBack: bake(WALL_BACK),
+    wallSide: bake(WALL_SIDE),
+    window: bake(WINDOW),
+    desk: bake(DESK),
+    deskSmall: bake(DESK_S),
+    plant: bake(PLANT),
+    board: bake(BOARD),
     charFor(color) {
       let pair = cache.get(color);
       if (!pair) {

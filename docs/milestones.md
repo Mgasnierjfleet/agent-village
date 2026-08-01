@@ -34,7 +34,7 @@ Taille relative : **S** = quelques fichiers, mécanique · **M** = logique nouve
 | M8 — Blocages et notifications | ✅ clos | couvert par M1/M6 |
 | M9 — Fin de mission et résilience | ✅ clos | vérifié en conditions réelles |
 
-**194 tests verts** — 135 dans `npm test`, 12 dans `npm run test:pty`, 47 dans `npm --prefix ui test`. La suite PTY est séparée parce que node-pty laisse des handles ouverts sous Windows et empêchait le processus de se terminer.
+**198 tests verts** — 135 dans `npm test`, 12 dans `npm run test:pty`, 51 dans `npm --prefix ui test`. La suite PTY est séparée parce que node-pty laisse des handles ouverts sous Windows et empêchait le processus de se terminer.
 
 Le décompte suit les décisions plutôt que la taille du code : il monte quand une règle est encodée, il redescend quand une règle disparaît. Le retrait des sessions externes en a supprimé plus qu’il n’en a ajouté, ce qui est le signe attendu quand un correctif enlève du produit au lieu d’en rajouter.
 
@@ -237,7 +237,13 @@ Vue de dessus façon Pokémon, sur `<canvas>`, avec déplacement à la Age of Em
 
 **L'invariant d'animation disparaît.** Il n'y a plus de nœuds DOM à préserver — c'était toute la contrainte qui avait façonné les deux versions précédentes de l'affichage. Ce qui le remplace : **la disposition doit être déterministe.** Le daemon renvoie un monde neuf chaque seconde ; si le placement dépendait d'autre chose que des données, le village se reconfigurerait à 1 Hz. La variation décorative vient d'un hash d'identifiant, jamais d'un aléa. C'est testé.
 
-Correspondance : une société est une **maison** dans un enclos, un worktree une **cabane** étiquetée de sa branche, un manager un personnage devant sa porte, ses sous-agents en éventail à côté. Le mouvement porte l'état comme avant — marche pour `working`, respiration pour `thinking`, saut avec bulle `!` pour `blocked`, estompé pour `idle`/`done`/`orphan`.
+**Correspondance : une société est un bureau, et tous ceux qui travaillent sur ce dépôt sont dedans.** Un worktree est un **poste** étiqueté de sa branche, le manager s'y tient, ses sous-agents aux petits bureaux à côté. La pièce grandit avec le nombre de postes. Le mouvement porte l'état comme avant — marche pour `working`, respiration pour `thinking`, saut avec bulle `!` pour `blocked`, estompé pour `idle`/`done`/`orphan`.
+
+Deux tests portent cette sémantique : **rien ne sort des murs** (un poste hors de la pièce mettrait un agent sur l'herbe, exactement ce que la pièce affirme impossible) et **deux bureaux ne se chevauchent jamais**.
+
+**Bibliothèque de jeu : écartée, après recherche.** Phaser 4 est le plus complet mais pèse ~1 Mo pour de la physique, de l'audio et des scènes inutilisées ici, et veut posséder la boucle de rendu. PixiJS n'a ni caméra ni tilemap — il faudrait réécrire ce qui existe. Le renderer maison fait ~200 lignes testées, sans dépendance. Le vrai gain d'une bibliothèque serait l'édition de cartes (LDtk/Tiled) et les assets, pas le rendu.
+
+**MCP de pixel art : écartés pour la même raison que le CDN.** PixelLab, Sprite Cook et consorts sont des services distants, ce qui contredit §7 (rien ne quitte la machine). Un MCP local sur Aseprite serait l'exception acceptable. À défaut, un tileset CC0 empaqueté localement.
 
 Une entrée **Liste** garde l'ancien affichage en cartes : la carte est plus lisible d'un coup d'œil, la liste reste plus dense.
 
