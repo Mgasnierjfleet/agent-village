@@ -47,6 +47,10 @@ const EMPTY: SkillTemplate = { name: '', description: '', allowedTools: '', body
 
       <!-- Projects that use skills have usually written good ones already. -->
       <section class="ag-import">
+        <h3>Importer mes skills Claude</h3>
+        <button type="button" class="ag-imp-soc" title="~/.claude/skills" (click)="discoverUser()">
+          Mes skills (~/.claude/skills)
+        </button>
         <h3>Importer depuis une société</h3>
         @if (!societies().length) {
           <p class="ag-note">Ajoute d’abord une société.</p>
@@ -222,6 +226,17 @@ export class SkillsViewComponent implements OnInit {
     await this.reload();
   }
 
+  /** The user's own skills, the ones every Claude Code session already has. */
+  async discoverUser(): Promise<void> {
+    this.discoveredSociety = '';
+    this.discoveredFrom.set('Mes skills');
+    this.picked.set(new Set());
+    const r = await this.village.send<SkillListReply>({ type: 'skill:discover', source: 'user' });
+    this.discovered.set(r.ok ? (r.skills ?? []) : []);
+    if (!r.ok) this.say(r.error ?? 'échec', 'err');
+    else if (!r.skills?.length) this.say('aucun skill dans ~/.claude/skills', '');
+  }
+
   async discover(society: Society): Promise<void> {
     this.discoveredSociety = society.id;
     this.discoveredFrom.set(society.name);
@@ -242,11 +257,12 @@ export class SkillsViewComponent implements OnInit {
   }
 
   async doImport(): Promise<void> {
-    const r = await this.village.send<Reply & { imported?: string[] }>({
-      type: 'skill:import',
-      societyId: this.discoveredSociety,
-      names: [...this.picked()],
-    });
+    const names = [...this.picked()];
+    const r = await this.village.send<Reply & { imported?: string[] }>(
+      this.discoveredSociety
+        ? { type: 'skill:import', societyId: this.discoveredSociety, names }
+        : { type: 'skill:import', source: 'user', names },
+    );
     if (!r.ok) {
       this.say(r.error ?? 'échec', 'err');
       return;

@@ -48,6 +48,8 @@ import {
 	removeSkill,
 	discoverIn as discoverSkillsIn,
 	importFrom as importSkillsFrom,
+	discoverUser as discoverUserSkills,
+	importFromUser as importUserSkills,
 	installInto as installSkills,
 	listInWorktree as listSkillsInWorktree,
 	removeFromWorktree as removeSkillFromWorktree,
@@ -489,11 +491,15 @@ async function handleMessage(msg, { db, root, ptys, pool, reaper, previews, onSt
 			case 'skill:remove':
 				return removeSkill(msg.name);
 			case 'skill:discover': {
+				// The user's own skills: the daemon knows where they live, the page
+				// only says "mine" — it never names a path.
+				if (msg.source === 'user') return { ok: true, skills: discoverUserSkills() };
 				const soc = societyOf(msg.societyId);
 				if (!soc) return { ok: false, error: 'société inconnue' };
 				return { ok: true, skills: discoverSkillsIn(soc.repoPath) };
 			}
 			case 'skill:import': {
+				if (msg.source === 'user') return importUserSkills(msg.names);
 				const soc = societyOf(msg.societyId);
 				if (!soc) return { ok: false, error: 'société inconnue' };
 				return importSkillsFrom(soc.repoPath, msg.names);

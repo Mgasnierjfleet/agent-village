@@ -144,7 +144,9 @@ export type OutboundMessage =
   | { type: 'skill:save'; skill: SkillTemplate }
   | { type: 'skill:remove'; name: string }
   | { type: 'skill:discover'; societyId: string }
+  | { type: 'skill:discover'; source: 'user' }
   | { type: 'skill:import'; societyId: string; names: string[] }
+  | { type: 'skill:import'; source: 'user'; names: string[] }
   | { type: 'manager:stop'; managerId: string }
   | { type: 'manager:wake'; managerId: string }
   | { type: 'manager:summary'; managerId: string }
