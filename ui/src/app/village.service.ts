@@ -12,6 +12,7 @@ import type {
   AlertEvent,
   BacklogEvent,
   OutboundMessage,
+  Preview,
   PtyEvent,
   Reply,
   World,
@@ -48,6 +49,25 @@ export class VillageService {
   readonly world = signal<World>(EMPTY_WORLD);
   readonly link = signal<LinkState>('offline');
 
+  /**
+   * Running dev servers, by target id.
+   *
+   * State rather than an event stream: a dev server announces its URL when it
+   * pleases, and the panel that asked may have been closed and reopened by
+   * then. Keeping the last word here means reopening shows the truth instead
+   * of an empty button.
+   */
+  readonly previews = signal<Record<string, Preview>>({});
+
+  /**
+   * What the machine can do, asked once.
+   *
+   * `editor` is the command that will open a folder for editing, or null. A
+   * button that offers VS Code on a machine without it is a button that only
+   * fails, so the answer is fetched rather than assumed.
+   */
+  readonly tools = signal<{ editor: string | null }>({ editor: null });
+
   /** Transient streams: they are events, not state, so they are not signals. */
   readonly pty$ = new Subject<PtyEvent>();
   readonly alert$ = new Subject<AlertEvent>();
@@ -72,6 +92,25 @@ export class VillageService {
       return;
     }
     this.connect();
+    /*
+     * The stream only carries CHANGES, so a page opened while a dev server is
+     * already running would show every screen on the map dark until something
+     * happened to it. One list at startup is what makes the map true.
+     */
+    void this.loadPreviews();
+    void this.send<Reply & { editor?: string | null }>({ type: 'open:tools' }).then((r) => {
+      if (r.ok) this.tools.set({ editor: r.editor ?? null });
+    });
+  }
+
+  private async loadPreviews(): Promise<void> {
+    const r = await this.send<Reply & { previews?: Preview[] }>({ type: 'preview:list' });
+    if (!r.ok || !r.previews?.length) return;
+    this.previews.update((all) => {
+      const next = { ...all };
+      for (const p of r.previews ?? []) next[p.id] = p;
+      return next;
+    });
   }
 
   private async probe(): Promise<'ok' | 'refused' | 'no-daemon' | 'no-proxy'> {
@@ -108,6 +147,11 @@ export class VillageService {
     es.addEventListener('alert', (e) => {
       const a = parse<AlertEvent>(e);
       if (a) this.alert$.next(a);
+    });
+
+    es.addEventListener('preview', (e) => {
+      const p = parse<Preview>(e);
+      if (p?.id) this.previews.update((all) => ({ ...all, [p.id]: p }));
     });
 
     es.addEventListener('backlog', (e) => {

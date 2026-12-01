@@ -19,6 +19,7 @@ import { worktreesRoot as worktreesRootOf } from '../git/roots.mjs';
 import { git } from '../git/repo.mjs';
 import { newSessionId, buildArgs, resolveClaudeBin, sanitizedEnv } from '../claude/session.mjs';
 import { installInto } from './agents.mjs';
+import { installInto as installSkills } from './skills.mjs';
 
 const newId = () => crypto.randomBytes(6).toString('hex');
 
@@ -174,6 +175,7 @@ export async function hire({
 	society,
 	mission,
 	agents = [],
+	skills = [],
 	root,
 	log = () => {},
 }) {
@@ -188,13 +190,19 @@ export async function hire({
 	const finish = async (worktreePath, branch) => {
 		/*
 		 * Templates are copied in before the session starts, never after: Claude
-		 * Code reads `.claude/agents` when it boots, so a template that lands a
-		 * second late is a template the manager will never see.
+		 * Code reads `.claude/agents` and `.claude/skills` when it boots, so
+		 * anything landing a second late is something the manager will never see.
 		 */
 		if (agents.length) {
 			const r = installInto(worktreePath, agents);
 			if (r.ok && r.installed.length) {
 				log(`sous-agents installés : ${r.installed.join(', ')}`);
+			}
+		}
+		if (skills.length) {
+			const r = installSkills(worktreePath, skills);
+			if (r.ok && r.installed.length) {
+				log(`skills installés : ${r.installed.join(', ')}`);
 			}
 		}
 

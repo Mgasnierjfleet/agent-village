@@ -34,7 +34,7 @@ Taille relative : **S** = quelques fichiers, mécanique · **M** = logique nouve
 | M8 — Blocages et notifications | ✅ clos | couvert par M1/M6 |
 | M9 — Fin de mission et résilience | ✅ clos | vérifié en conditions réelles |
 
-**204 tests verts** — 141 dans `npm test`, 12 dans `npm run test:pty`, 51 dans `npm --prefix ui test`. La suite PTY est séparée parce que node-pty laisse des handles ouverts sous Windows et empêchait le processus de se terminer.
+**274 tests verts** — 194 dans `npm test`, 12 dans `npm run test:pty`, 68 dans `npm --prefix ui test`. La suite PTY est séparée parce que node-pty laisse des handles ouverts sous Windows et empêchait le processus de se terminer.
 
 Le décompte suit les décisions plutôt que la taille du code : il monte quand une règle est encodée, il redescend quand une règle disparaît. Le retrait des sessions externes en a supprimé plus qu’il n’en a ajouté, ce qui est le signe attendu quand un correctif enlève du produit au lieu d’en rajouter.
 
@@ -231,7 +231,7 @@ Le défaut existait aussi un cran plus bas : `isInside` comparait caractère par
 
 ### Le village devient une carte en pixel art — 2026-08-01
 
-Vue de dessus façon Pokémon, sur `<canvas>`, avec déplacement à la Age of Empires : pousser le pointeur contre un bord fait défiler la carte, et le clic-glisser marche aussi — le défilement par les bords seul est pénible au trackpad.
+Vue de dessus façon Pokémon, sur `<canvas>`, avec déplacement à la Age of Empires : pousser le pointeur contre un bord fait défiler la carte, et le clic-glisser marche aussi — le défilement par les bords seul est pénible au trackpad. *(Le défilement par les bords a été retiré depuis, voir « La caméra se déplace au glisser et zoome à la molette ».)*
 
 **Aucun asset.** Les sprites sont écrits en lignes de caractères, un par pixel, et cuits une fois au démarrage dans des canvas hors écran ; chaque image n'est ensuite qu'un `drawImage`. Ça respecte la règle « rien qui ne soit construit par le daemon », et ça évite une planche binaire à garder en phase avec la palette. `imageSmoothingEnabled = false` partout : agrandir du pixel art avec interpolation donne une photo floue de pixel art.
 
@@ -256,6 +256,106 @@ Deux tests portent cette sémantique : **rien ne sort des murs** (un poste hors 
 Stocké dans une table `society_agents` plutôt qu'une colonne : retirer une société emporte son affectation, et un nom de modèle s'interroge au lieu de vivre dans un blob. Le nom ne référence la bibliothèque que par convention — les modèles sont des fichiers, et une clé étrangère vers un dossier n'existe pas ; une affectation nommant un modèle supprimé est simplement ignorée à la lecture.
 
 Une entrée **Liste** garde l'ancien affichage en cartes : la carte est plus lisible d'un coup d'œil, la liste reste plus dense.
+
+### Un vrai shell, à côté de l'agent — 2026-08-17
+
+**Le terminal de cette app n'est pas un shell.** C'est la session Claude Code du manager : ce qu'on y tape est un message à l'agent, pas une commande. Donc quand un agent termine par « maintenant lance `git push -u origin …` », il n'y avait **nulle part dans l'application** où l'exécuter — précisément ce que le PRD promettait de ne jamais arriver.
+
+Le correctif ne coûte presque rien, parce que tout existait déjà : le daemon possède un pool de pseudo-terminaux et la page sait déjà en dessiner un. Un shell n'est qu'un processus de plus dans ce pool, sous **un identifiant à lui**. Deux onglets dans l'en-tête — `agent` et `shell` —, un seul xterm qui rejoue le tampon de celui qu'on affiche.
+
+**Le préfixe `sh:` porte l'invariant.** `livePtys` est comparé aux identifiants de **managers** pour décider qui est orphelin : un shell répondant à l'identifiant de son manager ferait passer une session morte pour vivante, et l'arrêter emporterait le terminal de l'agent. Vérifié en conditions réelles, shell ouvert : le manager reste `orphan`.
+
+**Le shell démarre à la première demande**, pas à l'embauche : la plupart des managers n'en auront jamais besoin, et un PowerShell par manager qui dort est un processus par manager qui dort. Réouvrir l'onglet rattache celui qu'on avait laissé, avec son historique et son répertoire courant.
+
+**PowerShell plutôt que `cmd`** sous Windows : c'est ce que tape l'utilisateur de cette machine, et les commandes que donnent les agents sont écrites pour lui. Ailleurs, `$SHELL`, en interactif. Et le même environnement assaini que les sessions — un `claude` lancé depuis ce shell doit écrire son transcript comme les autres.
+
+**Congédier tue aussi le shell**, pour la même raison que l'aperçu : sous Windows, un processus assis dans un dossier empêche de le supprimer.
+
+### Y toucher soi-même — 2026-08-17
+
+Un worktree de manager est un dossier ordinaire avec une copie de travail ordinaire dedans : l'éditer à la main ne demande aucun mode spécial, seulement de savoir **où il est**. C'était tout le manque — le chemin vivait dans la base du daemon et n'apparaissait nulle part à l'écran.
+
+Deux boutons, dans l'en-tête du terminal d'un manager (son workspace) et dans le panneau d'une société (le dépôt) : **dossier** et **éditeur**. Le second n'apparaît que si `code` répond sur cette machine — un bouton qui propose VS Code là où il n'est pas est un bouton qui ne fait qu'échouer. Le chemin complet s'affiche aussi en pied du terminal, **sélectionnable**, parce que le geste suivant est presque toujours de le coller ailleurs.
+
+**La page n'envoie jamais de chemin.** Elle demande « ce manager » ou « cette société », et le daemon résout le dossier lui-même. Un client capable de nommer un répertoire serait un client capable de faire ouvrir n'importe quoi. Vérifié : un `dir` envoyé depuis la page est ignoré, la réponse est « aucune cible ».
+
+**Les refus valent plus que le succès ici.** Un workspace congédié n'existe plus, un chemin peut désigner un fichier, un éditeur peut ne pas être installé : chacun revient en une phrase actionnable, parce que l'alternative est un bouton qui ne fait rien et ne dit rien.
+
+**Et une leçon sur les tests eux-mêmes.** La première version du test de refus appelait `openFolder(dir, {mode:'editor'})` — sur une machine qui a VS Code, ça n'a rien refusé du tout : ça a **ouvert un éditeur sur un dossier temporaire**. Une suite de tests qui ouvre des fenêtres sur la machine qui l'exécute est une suite que personne ne veut lancer. Le contrôle du dossier passe avant tout lancement, donc un dossier absent exerce le refus sans le moindre effet de bord.
+
+### Lancer le projet et le regarder — 2026-08-17
+
+Un bouton **« lancer le projet »** dans l'en-tête du terminal d'un manager, et un autre dans le panneau d'une société. Il démarre le serveur de dev du dépôt et devient le lien dès qu'on sait où il écoute. Le manager lance **son** workspace — c'est tout l'intérêt : on regarde ce que cet agent a construit, pas le dépôt d'avant. La société lance le dépôt tel qu'il est sur le disque.
+
+**Le port est tout le problème.** Le principe du village est d'avoir plusieurs managers sur un même dépôt, et chacun lancerait le même `npm run dev` sur le même port par défaut : le deuxième meurt, ou atterrit ailleurs sans le dire. Un port libre est donc réservé d'abord et passé en `PORT`. Puis l'URL réellement annoncée est relue dans la sortie, parce que **c'est le serveur qui sait où il écoute, pas nous**.
+
+**Trois façons d'apprendre l'URL, dans cet ordre de confiance.** L'annonce dans la sortie (`Local: http://localhost:…`, quel que soit l'habillage du framework) ; à défaut, une sonde TCP sur le port qu'on a donné, car un serveur muet reste un serveur ; et l'annonce corrige la sonde si elle arrive après — le port s'ouvre souvent une fraction de seconde avant la bannière, donc l'URL est très souvent déduite puis confirmée.
+
+**Et quand rien n'écoute, on le dit.** Vérifié en conditions réelles sur `calame`, dont le `dev` lance une CLI : la première version inventait `http://127.0.0.1:<port>` au bout de 30 secondes, c'est-à-dire **un lien vert vers une connexion refusée**, qui se lit comme une app cassée au lieu d'un projet qui n'a jamais été un site. D'où un état à part, `headless` : « tourne, rien à ouvrir ». Un `dev` qui se termine avec 0 est *arrêté*, pas *échoué* — c'est un script one-shot qui a fini son travail.
+
+**Deux défauts trouvés en usage réel sur `capacitor-hsh` — écran vert, onglet mort.** Indépendants, et ils se cumulaient.
+
+Le premier : **`ng serve` ignore `PORT`**. Toute l'allocation de port libre ne servait à rien pour un projet Angular — il va sur 4200 quoi qu'on lui dise, 4200 était déjà pris, et il mourait sur `Port 4200 is already in use` après avoir posé une question interactive à laquelle personne ne pouvait répondre. C'est exactement la collision que le port libre existe pour empêcher. Le port est donc aussi passé en `--port`, mais **seulement aux commandes connues pour l'accepter** : ajouter un drapeau inconnu à un script quelconque, c'est casser les scripts qui marchaient.
+
+Le second, celui qui produisait le lien mort : **`localhost` n'est pas `127.0.0.1`**. Angular écoute sur `localhost`, ce qui sous Windows veut dire `::1` et rien d'autre. `findUrl` « nettoyait » l'hôte annoncé en `127.0.0.1` — une adresse où ce serveur n'a jamais écouté. Mesuré : `GET http://localhost:64053/` → **200** ; `GET http://127.0.0.1:64053/` → **connexion refusée**. L'hôte annoncé est désormais conservé tel quel, seules les adresses qu'un navigateur ne peut pas suivre (`0.0.0.0`) sont remplacées, et la sonde frappe **sur les deux piles**.
+
+**Et seul npm avale le `--`.** Corollaire immédiat du correctif précédent, trouvé en le vérifiant sur un projet pnpm : pnpm et yarn transmettent le séparateur au script comme un argument ordinaire, si bien que `next dev --turbopack -- --port 62040` faisait lire `--port` à Next comme le nom du dossier du projet — `no such directory: …\--port`. Le vecteur d'arguments est donc construit par gestionnaire, et testé sans rien lancer.
+
+**Éteindre depuis la carte : clic droit sur l'écran.** Action secondaire, bouton secondaire. Le `×` du panneau et de l'en-tête du terminal restent, mais ils obligeaient à quitter la carte pour arrêter un serveur qu'on voit d'ici. Le survol l'annonce, parce qu'un geste dont personne n'est informé n'existe pas.
+
+**Un processus qu'on ne voit pas est un processus qu'on ne peut pas arrêter.** L'état `headless` n'était pas compté parmi les vivants : un second clic sur un projet qui ne sert rien en lançait **un deuxième à côté du premier**, et le premier, plus enregistré nulle part, ne pouvait plus être tué. Trouvé en se demandant simplement comment on éteint.
+
+**La règle qui rend cette classe de bug impossible : rien ne passe au vert sans une connexion réussie.** Une URL annoncée est une promesse sur l'avenir ; un `connect` qui aboutit est un fait. Quelle que soit la source — bannière ou sonde — on frappe avant de donner un lien, et une URL que personne ne sert ne devient jamais un lien vert.
+
+**Le kill d'arbre peut rater l'enfant qu'il visait.** `taskkill /T` parcourt les descendants qui existent *à cet instant* : arrêter un aperçu une seconde après l'avoir lancé attrape `cmd.exe` et `npm` en plein spawn, et le serveur que npm était en train de lancer naît juste après le balayage. **Trouvé par le test, pas en théorie** : la suite mettait 61 secondes à rendre la main au lieu de 2. Le port est donc balayé aussi, une seconde plus tard — qui écoute sur le port qu'on a donné, si c'est un `node.exe`, est le serveur qu'on a manqué. Restreint à node et à notre port, parce que tuer par port est sinon un excellent moyen d'abattre autre chose.
+
+**Congédier tue l'aperçu d'abord, et ce n'est pas de la politesse.** Congédier supprime le worktree, et sous Windows un dossier ne s'efface pas tant qu'un processus y tient des fichiers ouverts : un serveur de dev qui surveille `node_modules` transformait la suppression en erreur de permission incompréhensible, longtemps après que quiconque puisse faire le lien.
+
+**Rien n'est persisté.** Un aperçu est un processus, et un processus ne survit pas au redémarrage du daemon — le noter en base ressusciterait une URL qui ne répond à rien.
+
+**Des écrans sur la carte, à deux niveaux.** Le bouton dans un panneau ne se voit pas ; le village, si. Un **écran devant chaque bureau** — il lance le dépôt tel qu'il est sur le disque — et un **écran à chaque poste dans la pièce**, qui lance *ce worktree-là*, c'est-à-dire ce que ce manager a construit. C'est la distinction qui compte : on compare une version d'agent, pas le dépôt d'avant.
+
+La vitre est la case de teinte du sprite, exactement comme la couleur d'un personnage : une seule définition sert tous les états — éteint, blanc au démarrage, vert en ligne, gris acier quand ça tourne sans rien servir, rouge quand c'est mort. **L'ambre est écarté volontairement** : partout ailleurs dans ce village l'ambre veut dire qu'un agent est bloqué et t'attend, et un serveur qui démarre n'attend rien.
+
+**La lueur porte plus loin que le sprite.** Au zoom où un écran fait six pixels de large, aucun état ne se lit — mais on voit lesquels sont allumés. Elle respire lentement, parce qu'un rectangle vert immobile se lit comme de la décoration. Le port s'affiche sous les écrans allumés, en espace écran, dès qu'on est assez près.
+
+**Le clic sur la vitre passe avant tout le reste.** Un écran posé dans une pièce est dessiné par-dessus le plancher : cliquer la vitre doit vouloir dire l'écran, pas la société derrière. Le test qui compte est celui-là — les deux tests de collision répondent pour ce point, et c'est l'ordre qui tranche.
+
+**Un poste partagé n'a qu'un écran.** Deux managers dans le même worktree, c'est un seul dossier à servir ; l'aperçu appartient au répertoire, pas à la personne.
+
+**Le flux ne transporte que des changements**, donc une page ouverte alors qu'un serveur tourne déjà verrait tous ses écrans éteints. Une liste au démarrage règle ça — sans elle, la carte ment jusqu'au prochain événement.
+
+**L'onglet ne s'ouvre pas toujours tout seul, et c'est expliqué.** Le serveur met des secondes à s'annoncer ; le clic est fini depuis longtemps, et les navigateurs bloquent `window.open` hors geste utilisateur. L'ouverture est tentée, et quand elle est refusée le lien reste à l'écran en le disant. Le deuxième clic passe toujours, lui.
+
+### Bibliothèque de skills — 2026-08-17
+
+Le jumeau de la bibliothèque de sous-agents : une entrée **Skills** au menu, création et édition, import depuis un dépôt, affectation par société, installation à l'embauche, ajout et retrait sur un manager déjà au travail. Volontairement la même disposition et les mêmes mots — deux bibliothèques qui se comporteraient différemment feraient deux choses à apprendre au lieu d'une.
+
+**La seule vraie différence tient en un mot : un skill est un DOSSIER.** Un sous-agent est un fichier ; un skill est `<nom>/SKILL.md` plus ce qu'il embarque — `scripts/`, `references/`, des images. Copier le seul `SKILL.md` d'un skill qui porte des scripts installe un skill qui décrit des outils qu'il n'a plus, **et cet échec est silencieux** : rien ne plante, l'agent lit simplement des instructions qui mentent. Tout le module déplace donc des dossiers entiers, et c'est ce que vérifie le test central.
+
+**L'éditeur ne possède que trois clés de frontmatter** — `name`, `description`, `allowed-tools`. Un skill adopté depuis un dépôt peut en déclarer d'autres ; les perdre au premier enregistrement serait modifier le travail de quelqu'un d'autre sans le lui dire. Les clés inconnues sont relues sur le disque et réécrites telles quelles. Les fichiers joints ne sont jamais touchés, et l'interface les **affiche** : un skill qui embarque des scripts ne doit pas ressembler à un simple fichier texte qu'on peut réécrire.
+
+**Deux tables, pas une colonne `kind`.** `society_skills` est le jumeau de `society_agents`. Une ligne nommant un skill n'est pas interchangeable avec une ligne nommant un sous-agent : elles se choisissent au même endroit mais se copient depuis des dossiers différents. Deux tables ne coûtent rien et ne peuvent pas se confondre — testé, justement.
+
+**Une liste absente n'est pas une liste vide.** Le panneau de la carte envoie toujours un ensemble, vide compris, et ce choix est respecté. La vue **Liste**, qui n'a pas de sélecteur de skills, n'envoie rien : l'embauche retombe alors sur l'affectation de la société, au lieu de livrer un manager déshabillé de ce qu'on venait de lui affecter.
+
+**Le marqueur d'un skill est un carré, et sans couleur.** Les pastilles rondes colorées sont déjà prises : elles portent la couleur d'un sous-agent, celle que son personnage porte sur la carte. Emprunter cette palette dirait que les skills sont des agents ; l'ambre dirait qu'ils sont bloqués. La forme suffit.
+
+**Et le même aveu que pour les sous-agents :** `.claude/skills` est lu au démarrage de la session. Toute modification sur un manager en cours affiche la bannière avec le bouton qui l'applique vraiment. Les deux listes partagent cet avertissement — une session relancée pour un skill récupère aussi un sous-agent — donc elles partagent le panneau, en deux onglets.
+
+### La caméra se déplace au glisser et zoome à la molette — 2026-08-17
+
+**Le défilement par les bords est retiré.** Sur le papier c'était Age of Empires ; en usage c'est un piège, parce que la carte n'occupe pas l'écran entier. Tout ce qui compte — le terminal, le panneau d'une société, le menu — est **au-delà d'un bord**, donc chaque trajet du pointeur vers l'interface faisait fuir le village avant qu'on l'atteigne. Un déplacement déclenché sans intention n'est pas un déplacement, c'est une dérive.
+
+**Le zoom le remplace, et fait mieux que le remplacer.** La molette zoome sur le pointeur, sans modificateur. Trois boutons en bas à droite pour ceux qui les cherchent, et le pourcentage est lui-même le bouton « voir tout le village ». 100 % est l'échelle de dessin (×3), pas un 1:1 qui ne veut rien dire ici.
+
+**Le zoom est ancré sur le curseur, pas sur le centre.** L'implémentation évidente — multiplier l'échelle et laisser le centre en place — fait glisser ce qu'on visait pendant qu'on s'en approche, et on le poursuit à la souris. Ancrer coûte deux lignes : on convertit le point sous le curseur en coordonnées monde avant, et on replace la caméra pour qu'il y retombe après.
+
+**Le village entier au premier affichage.** La carte s'ouvre cadrée sur tout ce qui existe, jamais grossie au-delà de l'échelle naturelle : cadrer un bureau unique à la fenêtre en ferait un dessin animé, et « tout le village » demande à voir l'ensemble, pas à remplir l'écran.
+
+**Ce qui a failli coûter cher : la boucle de tuiles est bornée par la fenêtre, pas par le monde.** Elle croît donc au carré du dézoom — à l'échelle minimale, ~45 000 `drawImage` par image pour des mouchetures plus petites qu'un pixel écran. Sous ×1, l'herbe et l'eau deviennent deux rectangles, et les pièces des bandes pleines ; personne ne peut voir la différence à cette distance, et la molette reste fluide. Même logique pour les étiquettes de branche : sous ×1,4 elles forment un tapis gris et disparaissent, le nom de la société reste.
+
+**La caméra est arrondie en pixels *écran*.** Elle l'était en pixels monde, ce qui suffisait à échelle entière ; à une échelle fractionnaire un pixel monde vaut une fraction de pixel écran, et la grille de tuiles grouillait pendant le glissement.
 
 ### Bibliothèque de sous-agents — 2026-08-01
 

@@ -20,7 +20,10 @@ import {
 } from '../git/worktree.mjs';
 import { createPtyPool } from '../claude/pty.mjs';
 import { createPool, hire, stopManager, dismissManager, wakeManager } from '../model/hiring.mjs';
-import { environmentReport } from '../claude/session.mjs';
+import { createPreviews } from '../model/preview.mjs';
+import { findEditor, openFolder } from '../model/open.mjs';
+import { isShellId, resolveShell, shellId } from '../model/shell.mjs';
+import { environmentReport, sanitizedEnv } from '../claude/session.mjs';
 import {
 	listTemplates,
 	getTemplate,
@@ -32,6 +35,22 @@ import {
 	listInWorktree,
 	removeFromWorktree,
 } from '../model/agents.mjs';
+/*
+ * Aliased rather than star-imported: skills mirror the subagent API name for
+ * name, so the two sets of verbs would shadow each other silently. Reading
+ * `installSkills` at the call site is the whole point.
+ */
+import {
+	listSkills,
+	getSkill,
+	saveSkill,
+	removeSkill,
+	discoverIn as discoverSkillsIn,
+	importFrom as importSkillsFrom,
+	installInto as installSkills,
+	listInWorktree as listSkillsInWorktree,
+	removeFromWorktree as removeSkillFromWorktree,
+} from '../model/skills.mjs';
 
 export const DEFAULT_PORT = 7787;
 const PID_FILE = path.join(HOME, 'daemon.pid');
@@ -93,6 +112,9 @@ export async function start({ port = DEFAULT_PORT, sinceMs } = {}) {
 			if (sid) ptyBlocks.delete(sid);
 		},
 		onExit: (id) => {
+			// A shell closing is a shell closing. Only an agent's session ending
+			// says anything about the manager's state.
+			if (isShellId(id)) return;
 			const sid = sessionOf(id);
 			if (sid) ptyBlocks.delete(sid);
 			db.updateManager(id, { state: 'idle', pid: null, endedAt: Date.now() });
@@ -109,13 +131,23 @@ export async function start({ port = DEFAULT_PORT, sinceMs } = {}) {
 	/** blocker hash → true, so an alert fires once per blocker, not per tick. */
 	const alerted = new Map();
 
+	/*
+	 * Previews are pushed, not polled: a dev server announces its URL whenever
+	 * it feels like it — three seconds in, or thirty — and a page that had to
+	 * ask would either poll for nothing or show a spinner past the answer.
+	 */
+	const previews = createPreviews({
+		log: (m) => process.stdout.write(`${m}\n`),
+		onChange: (p) => http.broadcast('preview', p),
+	});
+
 	const http = createServer({
 		port,
 		getWorld: () => world,
 		getBacklog: () => backlog(world),
 		onMessage: (msg) =>
 			handleMessage(msg, {
-				db, root, ptys, pool, reaper,
+				db, root, ptys, pool, reaper, previews,
 				onStopRequest: () => shutdown().finally(() => process.exit(0)),
 			}),
 	});
@@ -193,6 +225,9 @@ export async function start({ port = DEFAULT_PORT, sinceMs } = {}) {
 	const shutdown = async () => {
 		clearInterval(tick);
 		ptys.killAll();
+		// A dev server the daemon started has no reason to outlive it, and an
+		// orphan holding a port is exactly what makes the next run mysterious.
+		previews.killAll();
 		await http.close();
 		try {
 			db.close();
@@ -208,7 +243,11 @@ export async function start({ port = DEFAULT_PORT, sinceMs } = {}) {
 		});
 	}
 
-	return { url, port, db, http, root, ptys, pool, reaper, shutdown, getWorld: () => world, ptyBlocks };
+	return {
+		url, port, db, http, root, ptys, pool, reaper, previews, shutdown,
+		getWorld: () => world,
+		ptyBlocks,
+	};
 }
 
 /**
@@ -252,8 +291,33 @@ function fireAlerts(world, alerted, http) {
 	for (const h of [...alerted.keys()]) if (!live.has(h)) alerted.delete(h);
 }
 
-async function handleMessage(msg, { db, root, ptys, pool, reaper, onStopRequest }) {
+async function handleMessage(msg, { db, root, ptys, pool, reaper, previews, onStopRequest }) {
 	const societyOf = (id) => db.societies().find((s) => s.id === id) ?? null;
+
+	/**
+	 * Which directory a message is about, and what to call it.
+	 *
+	 * A manager means ITS OWN worktree — that is the point of the isolation:
+	 * previewing or editing what this agent built, not what the repository
+	 * looked like before it started. A society means the repository itself.
+	 *
+	 * The path is looked up here, never sent by the page: a client that could
+	 * name a directory could make the daemon run a dev server in it, or open it.
+	 */
+	const targetOf = () => {
+		if (msg?.managerId) {
+			const m = db.managers().find((x) => x.id === msg.managerId);
+			if (!m) return { ok: false, error: 'manager inconnu' };
+			return { ok: true, id: m.id, dir: m.worktreePath, label: m.branch ?? m.mission ?? m.id };
+		}
+		if (msg?.societyId) {
+			const s = societyOf(msg.societyId);
+			if (!s) return { ok: false, error: 'société inconnue' };
+			// Prefixed so a society and a manager can never collide on one key.
+			return { ok: true, id: `soc:${s.id}`, dir: s.repoPath, label: s.name };
+		}
+		return { ok: false, error: 'aucune cible' };
+	};
 
 	/** Manager + the base its work is measured against, or a readable refusal. */
 	const worktreeOf = (managerId) => {
@@ -291,6 +355,11 @@ async function handleMessage(msg, { db, root, ptys, pool, reaper, onStopRequest 
 				db.setSocietyAgents(msg.societyId, msg.names ?? []);
 				return { ok: true, names: db.societyAgents(msg.societyId) };
 			}
+			case 'society:setSkills': {
+				if (!societyOf(msg.societyId)) return { ok: false, error: 'société inconnue' };
+				db.setSocietySkills(msg.societyId, msg.names ?? []);
+				return { ok: true, names: db.societySkills(msg.societyId) };
+			}
 
 			case 'manager:hire':
 				return await hire({
@@ -300,6 +369,7 @@ async function handleMessage(msg, { db, root, ptys, pool, reaper, onStopRequest 
 					society: societyOf(msg.societyId),
 					mission: msg.mission,
 					agents: msg.agents,
+					skills: msg.skills,
 					root,
 					log: (m) => process.stdout.write(`${m}\n`),
 				});
@@ -340,6 +410,38 @@ async function handleMessage(msg, { db, root, ptys, pool, reaper, onStopRequest 
 				const r = removeFromWorktree(ctx.m.worktreePath, msg.name);
 				return r.ok ? { ok: true, needsReload: true } : r;
 			}
+			/*
+			 * A manager's skills, same story as its subagents: `.claude/skills` is
+			 * read once at session start, so every change here is followed by the
+			 * reload banner rather than pretending to have taken effect.
+			 */
+			case 'manager:skills': {
+				const ctx = worktreeOf(msg.managerId);
+				if (!ctx.ok) return ctx;
+				return {
+					ok: true,
+					installed: listSkillsInWorktree(ctx.m.worktreePath),
+					available: listSkills().map((s) => ({
+						name: s.name,
+						description: s.description,
+						files: s.files,
+					})),
+				};
+			}
+			case 'manager:skillAdd': {
+				const ctx = worktreeOf(msg.managerId);
+				if (!ctx.ok) return ctx;
+				const r = installSkills(ctx.m.worktreePath, [msg.name]);
+				if (!r.ok) return r;
+				if (!r.installed.length) return { ok: false, error: 'skill introuvable' };
+				return { ok: true, installed: r.installed, needsReload: true };
+			}
+			case 'manager:skillRemove': {
+				const ctx = worktreeOf(msg.managerId);
+				if (!ctx.ok) return ctx;
+				const r = removeSkillFromWorktree(ctx.m.worktreePath, msg.name);
+				return r.ok ? { ok: true, needsReload: true } : r;
+			}
 			case 'manager:reload': {
 				// Stop then resume: a new process, the same conversation, and a
 				// fresh read of `.claude/agents`.
@@ -371,6 +473,91 @@ async function handleMessage(msg, { db, root, ptys, pool, reaper, onStopRequest 
 				if (!soc) return { ok: false, error: 'société inconnue' };
 				return importFrom(soc.repoPath, msg.names);
 			}
+
+			// ---------------------------------------------------------- skills
+			case 'skill:list':
+				return { ok: true, skills: listSkills() };
+			case 'skill:get': {
+				const s = getSkill(msg.name);
+				return s ? { ok: true, skill: s } : { ok: false, error: 'skill introuvable' };
+			}
+			case 'skill:save':
+				return saveSkill(msg.skill ?? {});
+			case 'skill:remove':
+				return removeSkill(msg.name);
+			case 'skill:discover': {
+				const soc = societyOf(msg.societyId);
+				if (!soc) return { ok: false, error: 'société inconnue' };
+				return { ok: true, skills: discoverSkillsIn(soc.repoPath) };
+			}
+			case 'skill:import': {
+				const soc = societyOf(msg.societyId);
+				if (!soc) return { ok: false, error: 'société inconnue' };
+				return importSkillsFrom(soc.repoPath, msg.names);
+			}
+			// --------------------------------------------------------- aperçu
+			case 'preview:start': {
+				const t = targetOf();
+				if (!t.ok) return t;
+				return await previews.start(t);
+			}
+			case 'preview:stop': {
+				const t = targetOf();
+				if (!t.ok) return t;
+				return previews.stop(t.id);
+			}
+			case 'preview:status': {
+				const t = targetOf();
+				if (!t.ok) return t;
+				return { ok: true, preview: previews.status(t.id) };
+			}
+			case 'preview:list':
+				return { ok: true, previews: previews.all() };
+
+			// --------------------------------------------- ouvrir à la main
+			/*
+			 * A worktree is an ordinary directory with an ordinary checkout in it,
+			 * so editing it yourself needs no special mode — only a way to find it.
+			 * The path was in the database and nowhere on screen.
+			 */
+			case 'open:path': {
+				const t = targetOf();
+				if (!t.ok) return t;
+				const r = openFolder(t.dir, { mode: msg.mode === 'editor' ? 'editor' : 'files' });
+				return r.ok ? { ...r, label: t.label } : r;
+			}
+			case 'open:tools':
+				return { ok: true, editor: findEditor(), platform: process.platform };
+
+			/*
+			 * A real shell, in the manager's worktree.
+			 *
+			 * The terminal beside it is the agent's session: typing `git push`
+			 * there sends a message to Claude, not a command to a shell. An agent
+			 * that ends with "now run this" had nowhere in the app to be obeyed.
+			 */
+			case 'shell:open': {
+				const m = db.managers().find((x) => x.id === msg.managerId);
+				if (!m) return { ok: false, error: 'manager inconnu' };
+				if (!fs.existsSync(m.worktreePath)) {
+					return { ok: false, error: 'workspace disparu' };
+				}
+				const id = shellId(m.id);
+				// Idempotent: reopening the tab attaches to the shell you left,
+				// with its history and its current directory.
+				if (ptys.has(id)) return { ok: true, id, already: true };
+
+				const { bin, args } = resolveShell();
+				// The same sanitised environment as a session: a `claude` launched
+				// from this shell must write its transcript like any other.
+				const { env } = sanitizedEnv();
+				const spawned = ptys.spawn(id, { bin, args, cwd: m.worktreePath, env });
+				if (!spawned.ok) return spawned;
+				return { ok: true, id, bin, cwd: m.worktreePath };
+			}
+			case 'shell:close':
+				return { ok: ptys.kill(shellId(msg.managerId)) };
+
 			case 'manager:stop':
 				return stopManager({ db, ptys, managerId: msg.managerId });
 			case 'manager:wake':
@@ -416,6 +603,16 @@ async function handleMessage(msg, { db, root, ptys, pool, reaper, onStopRequest 
 			}
 
 			case 'manager:dismiss':
+				/*
+				 * The preview dies first, and this is not politeness.
+				 * Dismissing deletes the worktree, and on Windows a directory
+				 * cannot be removed while a process holds files inside it — a dev
+				 * server watching `node_modules` would turn the removal into a
+				 * mystery permission error long after anyone connected the two.
+				 * A shell sitting in that directory holds it just as firmly.
+				 */
+				previews.stop(msg.managerId);
+				ptys.kill(shellId(msg.managerId));
 				return await dismissManager({
 					db,
 					ptys,

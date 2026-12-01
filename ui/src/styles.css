@@ -571,6 +571,40 @@ form.hire button:disabled { opacity: 0.55; cursor: default; }
 	pointer-events: none;
 }
 
+/* The wheel does the zooming; these are for the people who look for buttons. */
+.vm-zoom {
+	position: absolute;
+	right: 12px;
+	bottom: 10px;
+	display: flex;
+	align-items: stretch;
+	background: rgba(13, 17, 23, 0.82);
+	border: 1px solid var(--line);
+	border-radius: 6px;
+	overflow: hidden;
+	z-index: 2;
+}
+.vm-zoom button {
+	background: none;
+	border: 0;
+	color: var(--dim);
+	font: inherit;
+	font-size: 14px;
+	line-height: 1;
+	padding: 5px 9px;
+	cursor: pointer;
+}
+.vm-zoom button:hover:not(:disabled) { background: rgba(255, 255, 255, 0.07); color: var(--txt); }
+.vm-zoom button:disabled { opacity: 0.35; cursor: default; }
+/* The level is also the "fit the whole village" button: reading it is the cue. */
+.vm-zoom .vm-zoom-level {
+	font-size: 11px;
+	min-width: 58px;
+	border-left: 1px solid var(--line);
+	border-right: 1px solid var(--line);
+	font-variant-numeric: tabular-nums;
+}
+
 /* -------------------------------------------------------- agent templates */
 
 .agents-view { flex: 1; min-width: 0; display: flex; }
@@ -670,6 +704,22 @@ form.hire button:disabled { opacity: 0.55; cursor: default; }
 .ag-full { flex-shrink: 0; }
 .ag-grow { flex: 1; min-height: 0; }
 .ag-grow textarea { flex: 1; min-height: 200px; }
+/* The allowed-tools line is long; it gets the room the model select had. */
+.ag-grow-field { flex: 2; min-width: 0; }
+
+/* A skill is a directory, so what it carries is stated rather than implied. */
+.ag-bundle {
+	font-size: 11px;
+	color: var(--dim);
+	line-height: 1.5;
+	margin: 0;
+	padding: 7px 9px;
+	background: var(--panel-2);
+	border: 1px solid var(--line);
+	border-radius: 6px;
+	flex-shrink: 0;
+}
+.ag-bundle b { color: var(--txt); font-weight: 600; }
 
 .ag-editor input,
 .ag-editor select,
@@ -720,6 +770,150 @@ form.hire button:disabled { opacity: 0.55; cursor: default; }
 .ag-msg { font-size: 11.5px; }
 .ag-msg.ok { color: #4ec98a; }
 .ag-msg.err { color: #f4685f; }
+
+/* --------------------------------------------------------------- aperçu */
+
+/*
+ * The dev-server button lives in two crowded places — the terminal header and
+ * the society panel — so it stays one inline row and never grows a card.
+ */
+.pv {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	flex-wrap: wrap;
+}
+.pv-btn,
+.pv-open,
+.pv-x {
+	background: none;
+	border: 1px solid var(--line);
+	border-radius: 5px;
+	color: var(--dim);
+	font: inherit;
+	font-size: 11px;
+	padding: 3px 9px;
+	cursor: pointer;
+}
+.pv-btn:hover:not(:disabled),
+.pv-x:hover { color: var(--txt); border-color: var(--c); }
+.pv-btn:disabled { opacity: 0.5; cursor: default; }
+/* Running: the link is the affordance, so it is the one thing with colour. */
+.pv-open {
+	color: #4ec98a;
+	border-color: #4ec98a;
+	font-variant-numeric: tabular-nums;
+}
+.pv-open:hover { background: rgba(78, 201, 138, 0.12); }
+.pv-x { padding: 3px 7px; }
+.pv-msg { font-size: 10.5px; color: var(--dim); }
+.pv-msg.err { color: #f4685f; }
+/* The output only appears when it is the answer: after a failure. */
+.pv-log {
+	flex-basis: 100%;
+	margin: 4px 0 0;
+	padding: 7px 9px;
+	max-height: 140px;
+	overflow: auto;
+	background: var(--bg);
+	border: 1px solid var(--line);
+	border-radius: 6px;
+	font-size: 10.5px;
+	line-height: 1.45;
+	color: var(--dim);
+	white-space: pre-wrap;
+	word-break: break-word;
+}
+
+.sp-preview .pv { margin-bottom: 4px; }
+
+/* Going and editing it by hand: the folder, or the editor. */
+.of { display: inline-flex; align-items: center; gap: 6px; }
+.of-btn {
+	background: none;
+	border: 1px solid var(--line);
+	border-radius: 5px;
+	color: var(--dim);
+	font: inherit;
+	font-size: 11px;
+	padding: 3px 9px;
+	cursor: pointer;
+}
+.of-btn:hover { color: var(--txt); border-color: var(--c); }
+.of-msg { font-size: 10.5px; color: #4ec98a; }
+.of-msg.err { color: #f4685f; }
+
+/*
+ * The workspace path, in the terminal's footer.
+ *
+ * Selectable on purpose — the next move after finding it is almost always to
+ * paste it somewhere, and a tooltip cannot be copied.
+ */
+/* Two terminals, one window: the agent's session, and a shell in its worktree. */
+.term-tabs { display: flex; gap: 3px; margin: 0 10px; }
+.term-tabs button {
+	background: none;
+	border: 1px solid transparent;
+	border-radius: 5px;
+	color: var(--dim);
+	font: inherit;
+	font-size: 11px;
+	padding: 2px 9px;
+	cursor: pointer;
+}
+.term-tabs button:hover { color: var(--txt); }
+.term-tabs button.on { color: var(--txt); border-color: var(--line); background: var(--panel-2); }
+
+.term-path {
+	margin-left: 10px;
+	font-family: Cascadia Mono, Consolas, ui-monospace, monospace;
+	font-size: 10.5px;
+	color: var(--dim);
+	user-select: text;
+	cursor: text;
+}
+
+/* --------------------------------------------------------------- skills */
+
+/*
+ * A skill's marker is a SQUARE, and deliberately colourless.
+ *
+ * Round coloured dots are already spoken for: they carry a subagent's own
+ * colour, the one its character wears on the map. Giving skills a colour from
+ * that palette would say they are agents; giving them amber would say they are
+ * blocked. The shape carries the difference and costs nothing.
+ */
+.ag-dot-skill,
+.sp-dot-skill,
+.mag-dot-skill {
+	background: #9aa7bd;
+	border-radius: 2px;
+}
+
+/* Tabs inside a manager's panel: two lists, one question. */
+.mag-tabs { display: flex; gap: 4px; margin-right: 10px; }
+.mag-tabs button {
+	background: none;
+	border: 1px solid transparent;
+	border-radius: 5px;
+	color: var(--dim);
+	font: inherit;
+	font-size: 11px;
+	padding: 3px 9px;
+	cursor: pointer;
+}
+.mag-tabs button:hover { color: var(--txt); }
+.mag-tabs button.on { color: var(--txt); border-color: var(--line); background: var(--panel-2); }
+
+/* Sub-heading inside the society panel's editor, above each library. */
+.sp-sub {
+	font-size: 10.5px;
+	text-transform: uppercase;
+	letter-spacing: 0.05em;
+	color: var(--dim);
+	margin: 10px 0 4px;
+}
+.sp-chip-skill { border-style: dashed; }
 
 /* Which subagents a new manager is given, chosen at hire time. */
 .hire-agents {

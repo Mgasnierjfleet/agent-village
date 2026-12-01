@@ -1,23 +1,30 @@
 /**
  * Everything you do to a society, reachable from the map.
  *
- * Clicking a room opens this: hire into it, choose which subagent templates it
- * works with, or take it out of the village. The list view still exists, but
- * nothing is only available there.
+ * Clicking a room opens this: hire into it, choose which subagent templates and
+ * which skills it works with, or take it out of the village. The list view
+ * still exists, but nothing is only available there.
  *
  * The society's own selection is what the hire form offers. A library of
  * twenty templates is unusable as a row of checkboxes on every hire, and most
  * of them are irrelevant to any given repository — an Angular expert has no
  * business being proposed on a Rust project. The full library stays available
  * here, which is where choosing is actually the task.
+ *
+ * Subagents and skills are chosen side by side, under one "modifier" button.
+ * They are two lists of the same decision — what this repository works with —
+ * and splitting them into two editors would double the clicks to say it.
  */
 import { ChangeDetectionStrategy, Component, computed, inject, input, output, signal } from '@angular/core';
-import type { AgentListReply, AgentTemplate, Society } from './protocol';
+import { OpenFolderComponent } from './open-folder';
+import { PreviewComponent } from './preview';
+import type { AgentListReply, AgentTemplate, SkillListReply, SkillTemplate, Society } from './protocol';
 import { VillageService } from './village.service';
 
 @Component({
   selector: 'app-society-panel',
   changeDetection: ChangeDetectionStrategy.OnPush,
+  imports: [OpenFolderComponent, PreviewComponent],
   host: { class: 'sp-panel' },
   template: `
     <header>
@@ -29,6 +36,17 @@ import { VillageService } from './village.service';
       </button>
     </header>
     <p class="sp-path">{{ society().repoPath }}</p>
+
+    <!-- The repository as it is on disk, without going through a manager. -->
+    <section class="sp-preview">
+      <h3>Voir le projet</h3>
+      <app-preview [societyId]="society().id" />
+      <app-open-folder [societyId]="society().id" [path]="society().repoPath" />
+      <p class="sp-note">
+        Lance ou ouvre le dépôt lui-même. Pour le travail d’un manager, ouvre son terminal : son
+        aperçu et son dossier sont ceux de <em>son</em> workspace.
+      </p>
+    </section>
 
     <section class="sp-hire">
       <h3>Embaucher un manager</h3>
@@ -42,44 +60,67 @@ import { VillageService } from './village.service';
         <button type="submit" [disabled]="busy()">{{ busy() ? 'préparation…' : 'Embaucher' }}</button>
       </form>
 
-      @if (assigned().length) {
+      @if (assignedAgents().length) {
         <div class="sp-pick">
           <span class="sp-pick-label">Sous-agents à lui donner :</span>
-          @for (name of assigned(); track name) {
+          @for (name of assignedAgents(); track name) {
             <label>
               <input type="checkbox" [checked]="chosen().has(name)" (change)="toggleChosen(name)" />
               <span>{{ name }}</span>
             </label>
           }
         </div>
-      } @else {
+      }
+
+      @if (assignedSkills().length) {
+        <div class="sp-pick">
+          <span class="sp-pick-label">Skills à lui donner :</span>
+          @for (name of assignedSkills(); track name) {
+            <label>
+              <input
+                type="checkbox"
+                [checked]="chosenSkills().has(name)"
+                (change)="toggleChosenSkill(name)"
+              />
+              <span>{{ name }}</span>
+            </label>
+          }
+        </div>
+      }
+
+      @if (!assignedAgents().length && !assignedSkills().length) {
         <p class="sp-note">
-          Aucun sous-agent affecté à cette société — choisis-en ci-dessous et ils seront proposés
-          à chaque embauche.
+          Rien n’est affecté à cette société — choisis ci-dessous des sous-agents ou des skills,
+          et ils seront proposés à chaque embauche.
         </p>
       }
     </section>
 
     <section class="sp-agents">
       <h3>
-        Sous-agents de la société
+        Ce que la société utilise
         <button type="button" class="sp-edit" (click)="editing.set(!editing())">
           {{ editing() ? 'terminé' : 'modifier' }}
         </button>
       </h3>
 
       @if (!editing()) {
-        @if (!assigned().length) {
+        @if (!assignedAgents().length && !assignedSkills().length) {
           <p class="sp-note">aucun</p>
         }
-        @for (name of assigned(); track name) {
+        @for (name of assignedAgents(); track name) {
           <span class="sp-chip">{{ name }}</span>
+        }
+        @for (name of assignedSkills(); track name) {
+          <span class="sp-chip sp-chip-skill">{{ name }}</span>
         }
       } @else {
         <p class="sp-note">
-          Coche ceux que cette société utilise. La bibliothèque complète reste disponible pour
-          les autres sociétés.
+          Coche ce que cette société utilise. Les bibliothèques complètes restent disponibles
+          pour les autres sociétés.
         </p>
+
+        <h4 class="sp-sub">Sous-agents</h4>
         @for (t of library(); track t.name) {
           <label class="sp-lib">
             <input type="checkbox" [checked]="draft().has(t.name)" (change)="toggleDraft(t.name)" />
@@ -92,7 +133,26 @@ import { VillageService } from './village.service';
             La bibliothèque est vide. Crée des modèles depuis « Sous-agents » dans le menu.
           </p>
         }
-        <button type="button" class="sp-save" [disabled]="saving()" (click)="saveAgents()">
+
+        <h4 class="sp-sub">Skills</h4>
+        @for (s of skillLibrary(); track s.name) {
+          <label class="sp-lib">
+            <input
+              type="checkbox"
+              [checked]="draftSkills().has(s.name)"
+              (change)="toggleDraftSkill(s.name)"
+            />
+            <span class="sp-dot sp-dot-skill"></span>
+            <span class="sp-lib-name" [title]="s.description">{{ s.name }}</span>
+          </label>
+        }
+        @if (!skillLibrary().length) {
+          <p class="sp-note">
+            Aucun skill en bibliothèque. Crées-en depuis « Skills » dans le menu.
+          </p>
+        }
+
+        <button type="button" class="sp-save" [disabled]="saving()" (click)="saveSelection()">
           {{ saving() ? 'enregistrement…' : 'Enregistrer' }}
         </button>
       }
@@ -109,7 +169,7 @@ export class SocietyPanelComponent {
 
   readonly close = output<void>();
   readonly remove = output<void>();
-  readonly hire = output<{ mission: string; agents: string[] }>();
+  readonly hire = output<{ mission: string; agents: string[]; skills: string[] }>();
 
   private readonly village = inject(VillageService);
 
@@ -123,49 +183,74 @@ export class SocietyPanelComponent {
   readonly chosen = signal<Set<string>>(new Set());
   readonly draft = signal<Set<string>>(new Set());
 
-  readonly assigned = computed(() => this.society().agents ?? []);
+  readonly skillLibrary = signal<SkillTemplate[]>([]);
+  readonly chosenSkills = signal<Set<string>>(new Set());
+  readonly draftSkills = signal<Set<string>>(new Set());
+
+  readonly assignedAgents = computed(() => this.society().agents ?? []);
+  readonly assignedSkills = computed(() => this.society().skills ?? []);
 
   constructor() {
-    void this.loadLibrary();
+    void this.loadLibraries();
   }
 
-  private async loadLibrary(): Promise<void> {
-    const r = await this.village.send<AgentListReply>({ type: 'agent:list' });
-    if (r.ok) this.library.set(r.agents ?? []);
-    // Start the editor from what the society already uses.
-    this.draft.set(new Set(this.assigned()));
-    // Hiring defaults to all of them: they were chosen for this repository.
-    this.chosen.set(new Set(this.assigned()));
+  private async loadLibraries(): Promise<void> {
+    const [agents, skills] = await Promise.all([
+      this.village.send<AgentListReply>({ type: 'agent:list' }),
+      this.village.send<SkillListReply>({ type: 'skill:list' }),
+    ]);
+    if (agents.ok) this.library.set(agents.agents ?? []);
+    if (skills.ok) this.skillLibrary.set(skills.skills ?? []);
+
+    // Start the editor from what the society already uses, and default the
+    // hire form to all of it: it was chosen for this repository.
+    this.draft.set(new Set(this.assignedAgents()));
+    this.chosen.set(new Set(this.assignedAgents()));
+    this.draftSkills.set(new Set(this.assignedSkills()));
+    this.chosenSkills.set(new Set(this.assignedSkills()));
   }
 
   toggleChosen(name: string): void {
-    const next = new Set(this.chosen());
-    if (next.has(name)) next.delete(name);
-    else next.add(name);
-    this.chosen.set(next);
+    this.chosen.set(toggle(this.chosen(), name));
+  }
+
+  toggleChosenSkill(name: string): void {
+    this.chosenSkills.set(toggle(this.chosenSkills(), name));
   }
 
   toggleDraft(name: string): void {
-    const next = new Set(this.draft());
-    if (next.has(name)) next.delete(name);
-    else next.add(name);
-    this.draft.set(next);
+    this.draft.set(toggle(this.draft(), name));
   }
 
-  async saveAgents(): Promise<void> {
+  toggleDraftSkill(name: string): void {
+    this.draftSkills.set(toggle(this.draftSkills(), name));
+  }
+
+  /** One button, two selections: they are one decision about this repository. */
+  async saveSelection(): Promise<void> {
     this.saving.set(true);
-    const r = await this.village.send({
-      type: 'society:setAgents',
-      societyId: this.society().id,
-      names: [...this.draft()],
-    });
+    const [agents, skills] = await Promise.all([
+      this.village.send({
+        type: 'society:setAgents',
+        societyId: this.society().id,
+        names: [...this.draft()],
+      }),
+      this.village.send({
+        type: 'society:setSkills',
+        societyId: this.society().id,
+        names: [...this.draftSkills()],
+      }),
+    ]);
     this.saving.set(false);
-    if (!r.ok) {
-      this.say(r.error ?? 'échec', 'err');
+
+    const failed = [agents, skills].find((r) => !r.ok);
+    if (failed) {
+      this.say(failed.error ?? 'échec', 'err');
       return;
     }
     this.editing.set(false);
     this.chosen.set(new Set(this.draft()));
+    this.chosenSkills.set(new Set(this.draftSkills()));
     this.say('affectation enregistrée', 'ok');
   }
 
@@ -175,7 +260,7 @@ export class SocietyPanelComponent {
     const input = form.querySelector('input[type="text"]') as HTMLInputElement | null;
     const mission = input?.value.trim() ?? '';
     if (!mission) return;
-    this.hire.emit({ mission, agents: [...this.chosen()] });
+    this.hire.emit({ mission, agents: [...this.chosen()], skills: [...this.chosenSkills()] });
     if (input) input.value = '';
     this.say('embauche lancée', 'ok');
   }
@@ -198,4 +283,11 @@ export class SocietyPanelComponent {
     this.msg.set(text);
     this.msgKind.set(kind);
   }
+}
+
+function toggle(set: Set<string>, name: string): Set<string> {
+  const next = new Set(set);
+  if (next.has(name)) next.delete(name);
+  else next.add(name);
+  return next;
 }

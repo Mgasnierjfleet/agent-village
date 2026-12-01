@@ -5,6 +5,7 @@ import path from 'node:path';
 import os from 'node:os';
 
 import { validateRemoteUrl, git, isRepo, readRepoInfo, defaultBranchOf } from '../src/git/repo.mjs';
+import { createWorktree } from '../src/git/worktree.mjs';
 import { addSociety, removeSociety, looksLikeUrl } from '../src/model/societies.mjs';
 import { checkPathBudget, resolveShortRoot, MAX_PATH } from '../src/git/roots.mjs';
 import { openDb } from '../src/store/db.mjs';
@@ -112,6 +113,62 @@ test('adding by path works and survives a reload', async () => {
 	assert.equal(db.societies()[0].defaultBranch, 'main');
 });
 
+test('a plain local folder is initialised rather than refused', async () => {
+	const db = freshDb();
+	const dir = scratch();
+	const r = await addSociety(db, dir);
+	assert.equal(r.ok, true, r.error);
+	assert.equal(r.initialised, true, 'the caller must be told the disk was written to');
+	assert.equal(r.origin, null, 'no remote is needed to be a society');
+	assert.equal(await isRepo(dir), true);
+	assert.equal(db.societies()[0].defaultBranch, 'main');
+});
+
+/**
+ * The whole point of the first commit: an agent's workspace is a worktree
+ * carved from HEAD, so a HEAD-less repository — or one whose HEAD is empty —
+ * would hand the agent a project with no files in it.
+ */
+test('auto-init commits what is already there, so a workspace is not empty', async () => {
+	const db = freshDb();
+	const dir = scratch();
+	fs.writeFileSync(path.join(dir, 'index.html'), '<h1>hi</h1>\n');
+	fs.writeFileSync(path.join(dir, '.gitignore'), 'secret.env\n');
+	fs.writeFileSync(path.join(dir, 'secret.env'), 'TOKEN=nope\n');
+
+	const r = await addSociety(db, dir);
+	assert.equal(r.ok, true, r.error);
+
+	const tracked = await git(['ls-files'], { cwd: dir });
+	assert.ok(tracked.stdout.includes('index.html'), 'the project files must be committed');
+	assert.ok(!tracked.stdout.includes('secret.env'), '.gitignore must be respected');
+
+	const root = scratch();
+	const w = await createWorktree({
+		repoPath: dir,
+		societyId: 'soc12345',
+		managerId: 'man12345',
+		mission: 'première mission',
+		root,
+	});
+	assert.equal(w.ok, true, w.error);
+	assert.ok(
+		fs.existsSync(path.join(w.worktreePath, 'index.html')),
+		'the agent must find the project in its workspace',
+	);
+});
+
+test('a folder that is already a repository is left alone', async () => {
+	const db = freshDb();
+	const dir = await makeRepo();
+	const before = await git(['rev-parse', 'HEAD'], { cwd: dir });
+	const r = await addSociety(db, dir);
+	assert.equal(r.ok, true, r.error);
+	assert.equal(r.initialised, false, 'nothing should have been written');
+	const after = await git(['rev-parse', 'HEAD'], { cwd: dir });
+	assert.equal(after.stdout, before.stdout, 'no commit may be added to an existing repository');
+});
+
 test('a subdirectory resolves to the same society, not a duplicate', async () => {
 	const db = freshDb();
 	const dir = await makeRepo();
@@ -123,12 +180,14 @@ test('a subdirectory resolves to the same society, not a duplicate', async () =>
 	assert.equal(db.societies().length, 1);
 });
 
-test('the five failure modes each produce a readable sentence', async () => {
+test('the failure modes each produce a readable sentence', async () => {
 	const db = freshDb();
+	const file = path.join(scratch(), 'notes.txt');
+	fs.writeFileSync(file, 'x');
 	const cases = [
 		['', /dossier ou une URL/],
 		[path.join(os.tmpdir(), 'av-nope-does-not-exist'), /introuvable/],
-		[scratch(), /pas un dépôt git/],
+		[file, /pas un dossier/],
 		['ext::sh -c calc', /protocole|URL/i],
 		['--upload-pack=x', /option/],
 	];

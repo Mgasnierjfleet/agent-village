@@ -240,11 +240,57 @@ test('the chosen subagent templates land in the workspace before the session sta
 	);
 });
 
+/** Same contract for skills, and the bundle has to travel with them. */
+test('the chosen skills land whole in the workspace before the session starts', async () => {
+	const home = fs.mkdtempSync(path.join(os.tmpdir(), 'av-hsk-'));
+	process.env.USERPROFILE = home;
+	process.env.HOME = home;
+	const skills = await import('../src/model/skills.mjs');
+	skills.saveSkill({ name: 'deploiement', description: 'déploie', body: 'Lance scripts/go.sh.' });
+	skills.saveSkill({ name: 'ignore-moi', description: 'non choisi', body: 'x' });
+	// A skill is a directory: what it carries must arrive with it.
+	fs.mkdirSync(path.join(skills.skillsDir(), 'deploiement', 'scripts'), { recursive: true });
+	fs.writeFileSync(path.join(skills.skillsDir(), 'deploiement', 'scripts', 'go.sh'), 'echo go');
+
+	const { db, society, root } = await makeSociety();
+
+	let skillsAtSpawn = [];
+	const ptys = {
+		...fakePtys(),
+		spawn: (id, opts) => {
+			try {
+				skillsAtSpawn = fs.readdirSync(path.join(opts.cwd, '.claude', 'skills'));
+			} catch {
+				skillsAtSpawn = [];
+			}
+			return { ok: true, pid: 1 };
+		},
+	};
+
+	const r = await hire({
+		db,
+		pool: null,
+		ptys,
+		society,
+		mission: 'avec des skills',
+		skills: ['deploiement'],
+		root,
+	});
+	assert.equal(r.ok, true, r.error);
+
+	assert.deepEqual(skillsAtSpawn, ['deploiement'], 'installé avant le spawn, et lui seul');
+	assert.equal(
+		fs.readFileSync(path.join(r.worktreePath, '.claude', 'skills', 'deploiement', 'scripts', 'go.sh'), 'utf8'),
+		'echo go',
+	);
+});
+
 test('hiring without templates leaves the workspace untouched', async () => {
 	const { db, society, root } = await makeSociety();
 	const r = await hire({ db, pool: null, ptys: fakePtys(), society, mission: 'sans agents', root });
 	assert.equal(r.ok, true, r.error);
 	assert.equal(fs.existsSync(path.join(r.worktreePath, '.claude', 'agents')), false);
+	assert.equal(fs.existsSync(path.join(r.worktreePath, '.claude', 'skills')), false);
 });
 
 test('an empty mission is refused', async () => {

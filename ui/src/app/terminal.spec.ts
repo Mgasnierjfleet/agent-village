@@ -92,6 +92,10 @@ describe('l’explorateur de diff', () => {
           useValue: {
             world: signal(null),
             link: signal('online'),
+            // The header carries the preview and open-folder buttons, which
+            // read these.
+            previews: signal({}),
+            tools: signal({ editor: null }),
             pty$: new Subject(),
             alert$: new Subject(),
             backlog$: new Subject(),

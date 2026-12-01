@@ -16,7 +16,9 @@ import {
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { AgentsViewComponent } from './agents-view';
 import { NotifyService } from './notify.service';
-import type { AddSocietyReply, AgentListReply, Manager, Society } from './protocol';
+import type { ScreenSpot } from './pixel/layout';
+import type { AddSocietyReply, AgentListReply, Manager, PreviewReply, Society } from './protocol';
+import { SkillsViewComponent } from './skills-view';
 import { SocietyComponent } from './society';
 import { TerminalComponent } from './terminal';
 import { SocietyPanelComponent } from './society-panel';
@@ -30,6 +32,7 @@ type NoticeKind = 'ok' | 'err' | 'busy' | '';
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [
     AgentsViewComponent,
+    SkillsViewComponent,
     SocietyComponent,
     SocietyPanelComponent,
     TerminalComponent,
@@ -61,7 +64,7 @@ type NoticeKind = 'ok' | 'err' | 'busy' | '';
           type="text"
           autocomplete="off"
           spellcheck="false"
-          placeholder="C:\\chemin\\vers\\un\\depot   ou   https://github.com/owner/repo.git"
+          placeholder="C:\\chemin\\vers\\un\\projet   ou   https://github.com/owner/repo.git"
           [disabled]="addBusy()"
         />
         <button type="submit" [disabled]="addBusy()">Ajouter</button>
@@ -80,16 +83,24 @@ type NoticeKind = 'ok' | 'err' | 'busy' | '';
         <button type="button" [class.on]="view() === 'agents'" (click)="view.set('agents')">
           <span class="sb-icon">👥</span><span class="sb-label">Sous-agents</span>
         </button>
+        <button type="button" [class.on]="view() === 'skills'" (click)="view.set('skills')">
+          <span class="sb-icon">📘</span><span class="sb-label">Skills</span>
+        </button>
       </nav>
 
       @if (view() === 'agents') {
         <app-agents-view />
+      } @else if (view() === 'skills') {
+        <app-skills-view />
       } @else if (view() === 'village' && !broken()) {
         <!-- The map replaces the cards; the list view keeps the dense read. -->
         <app-village-canvas
           [societies]="societies()"
+          [previews]="previews()"
           (managerClick)="onManagerClick($event)"
           (societyClick)="selected.set($event.id)"
+          (screenClick)="onScreenClick($event)"
+          (screenStop)="onScreenStop($event)"
         />
         @if (selectedSociety(); as s) {
           <app-society-panel
@@ -161,7 +172,7 @@ export class App {
   protected readonly notify = inject(NotifyService);
   private readonly terminal = viewChild.required(TerminalComponent);
 
-  readonly view = signal<'village' | 'list' | 'agents'>('village');
+  readonly view = signal<'village' | 'list' | 'agents' | 'skills'>('village');
 
   /** Template names offered when hiring; loaded once, refreshed on view. */
   readonly agentNames = signal<string[]>([]);
@@ -172,6 +183,8 @@ export class App {
   readonly noticeKind = signal<NoticeKind>('');
 
   readonly societies = computed<Society[]>(() => this.village.world().societies);
+  /** Feeds the screens on the map: what is running, and where. */
+  readonly previews = this.village.previews;
 
   /** Kept as an id, not an object: the world is replaced every tick. */
   readonly selected = signal<string | null>(null);
@@ -265,12 +278,19 @@ export class App {
     this.addBusy.set(false);
 
     if (r.ok) {
-      this.say(r.cloned ? `cloné : ${r.name}` : `ajouté : ${r.name}`, 'ok');
+      // Initialising a repository writes to the user's folder, so it is said
+      // out loud rather than folded into a plain "ajouté".
+      const what = r.cloned
+        ? `cloné : ${r.name}`
+        : r.initialised
+          ? `dépôt git initialisé — ajouté : ${r.name}`
+          : `ajouté : ${r.name}`;
+      this.say(what, 'ok');
       if (input) input.value = '';
       setTimeout(() => {
         this.adding.set(false);
         this.say('', '');
-      }, 1600);
+      }, r.initialised ? 3200 : 1600);
     } else {
       this.say(r.error ?? 'échec', 'err');
     }
@@ -282,14 +302,83 @@ export class App {
     if (!r.ok) this.say(r.error ?? 'échec du retrait', 'err');
   }
 
-  async hireManager(s: Society, req: { mission: string; agents: string[] }): Promise<void> {
+  async hireManager(
+    s: Society,
+    req: { mission: string; agents: string[]; skills?: string[] },
+  ): Promise<void> {
     const r = await this.village.send({
       type: 'manager:hire',
       societyId: s.id,
       mission: req.mission,
       agents: req.agents,
+      /*
+       * An absent list is not an empty one. The map panel always sends a set,
+       * empty included, and that choice is respected; the list view has no
+       * skill picker, so it falls back to what the society is assigned rather
+       * than hiring a manager stripped of them.
+       */
+      skills: req.skills ?? s.skills ?? [],
     });
     if (!r.ok) this.say(r.error ?? 'échec de l’embauche', 'err');
+  }
+
+  /**
+   * A screen on the map was clicked.
+   *
+   * Running: open it — the click is a real user gesture, so this tab is never
+   * blocked. Otherwise: start it, and say what is happening, because the
+   * server takes seconds to answer and a screen that stays dark for five of
+   * them looks like a click that did nothing.
+   */
+  async onScreenClick(s: ScreenSpot): Promise<void> {
+    const current = this.previews()[s.key];
+    if (current?.state === 'running' && current.url) {
+      window.open(current.url, '_blank', 'noopener');
+      return;
+    }
+    if (current?.state === 'starting') {
+      this.say('démarrage en cours…', 'busy');
+      return;
+    }
+    if (current?.state === 'headless') {
+      // It is running; there is simply nothing to open. Say so rather than
+      // starting a second one beside it.
+      this.say('ça tourne déjà, mais rien ne répond — clic droit pour l’éteindre', 'err');
+      setTimeout(() => this.say('', ''), 5000);
+      return;
+    }
+
+    const target = s.managerId ? { managerId: s.managerId } : { societyId: s.societyId ?? '' };
+    this.say(`démarrage de ${s.label}…`, 'busy');
+    const r = await this.village.send<PreviewReply>({ type: 'preview:start', ...target });
+    if (!r.ok) {
+      this.say(r.error ?? 'échec du démarrage', 'err');
+      return;
+    }
+    if (r.preview) {
+      const p = r.preview;
+      this.village.previews.update((all) => ({ ...all, [p.id]: p }));
+    }
+    // Already up before this click: open it, since the gesture is still live.
+    if (r.already && r.preview?.url) {
+      window.open(r.preview.url, '_blank', 'noopener');
+      this.say('', '');
+      return;
+    }
+    this.say('le projet démarre — l’écran s’allume quand il répond', 'busy');
+    setTimeout(() => this.say('', ''), 6000);
+  }
+
+  /** Right-click on a lit screen: stop that server, from the map. */
+  async onScreenStop(s: ScreenSpot): Promise<void> {
+    const target = s.managerId ? { managerId: s.managerId } : { societyId: s.societyId ?? '' };
+    const r = await this.village.send({ type: 'preview:stop', ...target });
+    if (!r.ok) {
+      this.say(r.error ?? 'arrêt impossible', 'err');
+      return;
+    }
+    this.say(`${s.label} : serveur éteint`, 'ok');
+    setTimeout(() => this.say('', ''), 2500);
   }
 
   /** Kept fresh so a template created in the other view is offered here. */

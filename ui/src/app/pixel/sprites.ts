@@ -523,6 +523,31 @@ const SIGN = [
   '.........kkbbbbkk.............',
 ];
 
+/**
+ * A screen, for looking at the project the agents are building.
+ *
+ * The glass is the tint slot, so one definition serves every state: dark when
+ * nothing runs, green when a server answers, red when it died. Alternating
+ * `c` and `C` rows give it scan lines, which is what makes a rectangle read as
+ * a screen rather than as a poster.
+ */
+const SCREEN = [
+  '................',
+  '..kkkkkkkkkkkk..',
+  '..klcccccccclk..',
+  '..klCCCCCCCClk..',
+  '..klcccccccclk..',
+  '..klCCCCCCCClk..',
+  '..klcccccccclk..',
+  '..kkkkkkkkkkkk..',
+  '.....kkkkkk.....',
+  '.....kbbbbk.....',
+  '....kkbbbbkk....',
+  '....kbbbbbbk....',
+  '....kkkkkkkk....',
+  '................',
+];
+
 /** The `!` a blocked agent holds up. */
 const BUBBLE = [
   '..kkkkkkkk..',
@@ -558,10 +583,30 @@ export interface SpriteSet {
   sign: Sprite;
   /** Two walk frames per agent colour, baked lazily and cached. */
   charFor(color: string, faded?: boolean): [Sprite, Sprite];
+  /** One screen per preview state, same trick: the glass is the tint slot. */
+  screenFor(state: string): Sprite;
 }
+
+/**
+ * What each state looks like on the glass.
+ *
+ * Amber is not used, on purpose: everywhere else in this village amber means
+ * an agent is blocked and wants you, and a dev server starting up wants
+ * nothing. `headless` borrows the skills grey — it runs, there is simply
+ * nothing to look at.
+ */
+export const SCREEN_TINT: Record<string, string> = {
+  off: '#2a2f3a',
+  starting: '#d7dee8',
+  running: '#4ec98a',
+  headless: '#9aa7bd',
+  failed: '#f4685f',
+  stopped: '#2a2f3a',
+};
 
 export function buildSprites(): SpriteSet {
   const cache = new Map<string, [Sprite, Sprite]>();
+  const screens = new Map<string, Sprite>();
   return {
     grass: [bake(GRASS_A), bake(GRASS_B)],
     path: bake(PATH),
@@ -587,6 +632,15 @@ export function buildSprites(): SpriteSet {
         cache.set(key, pair);
       }
       return pair;
+    },
+    screenFor(state) {
+      const tint = SCREEN_TINT[state] ?? SCREEN_TINT['off'];
+      let sprite = screens.get(tint);
+      if (!sprite) {
+        sprite = bake(SCREEN, tint);
+        screens.set(tint, sprite);
+      }
+      return sprite;
     },
   };
 }

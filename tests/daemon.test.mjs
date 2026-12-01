@@ -205,6 +205,39 @@ test('the world carries each society’s selection, so the hire form can be shor
 	db.close();
 });
 
+/*
+ * Skills are selected the same way and stored in their own table. The point of
+ * two tables rather than one with a kind column is exactly this: assigning a
+ * skill must not be able to show up as a subagent, or the hire form would offer
+ * to give a manager a colleague that does not exist.
+ */
+test('a society keeps its skills separately from its subagents', () => {
+	const db = openDb(path.join(scratch(), 'v.db'));
+	db.addSociety({ id: 's1', name: 'a', repoPath: 'C:/work/a', defaultBranch: 'main' });
+	db.addSociety({ id: 's2', name: 'b', repoPath: 'C:/work/b', defaultBranch: 'main' });
+
+	db.setSocietyAgents('s1', ['relecteur']);
+	db.setSocietySkills('s1', ['deploiement', 'revue-securite']);
+
+	assert.deepEqual(db.societySkills('s1'), ['deploiement', 'revue-securite'], 'triés');
+	assert.deepEqual(db.societyAgents('s1'), ['relecteur'], 'les deux listes ne se mélangent pas');
+	assert.deepEqual(db.societySkills('s2'), []);
+
+	// Replaces rather than merges, like the other selection.
+	db.setSocietySkills('s1', ['revue-securite']);
+	assert.deepEqual(db.societySkills('s1'), ['revue-securite']);
+
+	// And the world carries it, so the hire form can offer a short list.
+	const w = buildWorld({ db });
+	assert.deepEqual(w.societies[0].skills, ['revue-securite']);
+	assert.deepEqual(w.societies[0].agents, ['relecteur']);
+
+	// Removing a society drops its skills with it; the library stays global.
+	db.removeSociety('s1');
+	assert.deepEqual(db.societySkills('s1'), []);
+	db.close();
+});
+
 test('a duplicate repo path is rejected', () => {
 	const db = openDb(path.join(scratch(), 'v.db'));
 	db.addSociety({ id: 's1', name: 'a', repoPath: 'C:/work/x', defaultBranch: 'main' });

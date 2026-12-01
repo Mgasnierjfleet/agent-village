@@ -18,6 +18,7 @@ import {
   ChangeDetectionStrategy,
   Component,
   DestroyRef,
+  computed,
   ElementRef,
   OnDestroy,
   inject,
@@ -29,6 +30,8 @@ import { FitAddon } from '@xterm/addon-fit';
 import { Terminal } from '@xterm/xterm';
 import { DiffModalComponent } from './diff-modal';
 import { ManagerAgentsComponent } from './manager-agents';
+import { OpenFolderComponent } from './open-folder';
+import { PreviewComponent } from './preview';
 import type { AttachReply, DismissReply, Manager } from './protocol';
 import { VillageService } from './village.service';
 
@@ -44,7 +47,7 @@ const THEME = {
 @Component({
   selector: 'app-terminal',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [DiffModalComponent, ManagerAgentsComponent],
+  imports: [DiffModalComponent, ManagerAgentsComponent, OpenFolderComponent, PreviewComponent],
   host: {
     class: 'term-panel',
     '[hidden]': '!current()',
@@ -56,14 +59,38 @@ const THEME = {
         <span class="term-soc">{{ societyName() }}</span>
       }
       <span class="term-title">{{ title() }}</span>
+
+      <!--
+        Two terminals, one window. The left one is the agent — what you type
+        goes to Claude. The right one is a shell in its worktree, for when the
+        agent ends with "maintenant lance git push".
+      -->
+      <span class="term-tabs">
+        <button type="button" [class.on]="mode() === 'agent'" (click)="show('agent')">agent</button>
+        <button type="button" [class.on]="mode() === 'shell'" (click)="show('shell')">shell</button>
+      </span>
+
       <span class="term-live" [class.on]="live()">{{
-        live() ? 'session vivante' : 'session terminée'
+        mode() === 'shell'
+          ? (live() ? 'shell ouvert' : 'shell fermé')
+          : (live() ? 'session vivante' : 'session terminée')
       }}</span>
+      <!-- The diff says what changed; this says whether it still works. -->
+      @if (current(); as id) {
+        <app-preview [managerId]="id" />
+        <!-- Its worktree is a normal folder: this is how you go and edit it. -->
+        <app-open-folder [managerId]="id" [path]="path()" />
+      }
       <button class="term-diff" type="button" title="ce que ce manager a changé" (click)="openDiff()">
         diff
       </button>
-      <button class="term-agents" type="button" title="ses sous-agents" (click)="toggleAgents()">
-        sous-agents
+      <button
+        class="term-agents"
+        type="button"
+        title="ses sous-agents et ses skills"
+        (click)="toggleAgents()"
+      >
+        équipe
       </button>
       <button class="term-dismiss" type="button" title="supprimer le workspace" (click)="dismiss()">
         congédier
@@ -79,6 +106,10 @@ const THEME = {
     <div class="term-host" #host></div>
     <footer class="term-hint">
       La session continue quand tu fermes — ce panneau n’est qu’une fenêtre.
+      <!-- Selectable, because the usual next move is to paste it somewhere. -->
+      @if (path(); as p) {
+        <span class="term-path" title="le workspace de ce manager">{{ p }}</span>
+      }
     </footer>
 
     @if (showDiff() && current()) {
@@ -94,6 +125,23 @@ export class TerminalComponent implements AfterViewInit, OnDestroy {
   readonly current = signal<string | null>(null);
   readonly title = signal('');
   readonly societyName = signal('');
+  /** Where this manager actually works, on disk. */
+  readonly path = signal<string | null>(null);
+
+  /**
+   * Which of the two terminals is on screen.
+   *
+   * One xterm serves both: switching resets it and replays the other one's
+   * buffer, which the daemon keeps per PTY anyway. Two live xterms would cost
+   * a second renderer to look at one of them.
+   */
+  readonly mode = signal<'agent' | 'shell'>('agent');
+  /** The PTY this panel is talking to — the manager's, or its shell's. */
+  readonly activeId = computed(() => {
+    const id = this.current();
+    if (!id) return null;
+    return this.mode() === 'shell' ? `sh:${id}` : id;
+  });
   readonly live = signal(false);
   /** The full-screen diff explorer, opened by the button in the header. */
   readonly showDiff = signal(false);
@@ -118,15 +166,21 @@ export class TerminalComponent implements AfterViewInit, OnDestroy {
     this.term = term;
     this.fit = fit;
 
-    // Every keystroke goes straight to the PTY. One HTTP round trip per burst
-    // over loopback is not something a human can perceive.
+    /*
+     * Every keystroke goes straight to the PTY — one HTTP round trip per burst
+     * over loopback is not something a human can perceive.
+     *
+     * To WHICHEVER terminal is on screen. Sending them to the manager either
+     * way is how `git push` becomes a polite request to an agent instead of a
+     * command.
+     */
     term.onData((data) => {
-      const id = this.current();
+      const id = this.activeId();
       if (id) void this.village.send({ type: 'pty:input', managerId: id, data });
     });
 
     this.village.pty$.pipe(takeUntilDestroyed(this.destroyRef)).subscribe(({ managerId, chunk }) => {
-      if (managerId === this.current()) this.term?.write(chunk);
+      if (managerId === this.activeId()) this.term?.write(chunk);
     });
 
     window.addEventListener('resize', this.onResize);
@@ -142,14 +196,44 @@ export class TerminalComponent implements AfterViewInit, OnDestroy {
     this.current.set(manager.id);
     this.title.set(manager.mission ?? manager.title ?? manager.id);
     this.societyName.set(societyName);
+    this.path.set(manager.worktreePath);
     this.showDiff.set(false);
     this.showAgents.set(false);
+    // Opening a manager always lands on the agent, never on whatever tab was
+    // last used for someone else.
+    this.mode.set('agent');
+    await this.attach();
+  }
+
+  /**
+   * Switch between the agent and the shell.
+   *
+   * The shell is started on first use rather than at hire time: most managers
+   * never need one, and a PowerShell per manager sitting idle is a process per
+   * manager sitting idle.
+   */
+  async show(mode: 'agent' | 'shell'): Promise<void> {
+    const id = this.current();
+    if (!id || this.mode() === mode) return;
+
+    if (mode === 'shell') {
+      const r = await this.village.send({ type: 'shell:open', managerId: id });
+      if (!r.ok) {
+        alert(r.error ?? 'shell impossible');
+        return;
+      }
+    }
+    this.mode.set(mode);
+    await this.attach();
+  }
+
+  /** Draw whichever PTY is now selected, history included. */
+  private async attach(): Promise<void> {
+    const id = this.activeId();
+    if (!id) return;
     this.term?.reset();
 
-    const r = await this.village.send<AttachReply>({
-      type: 'pty:attach',
-      managerId: manager.id,
-    });
+    const r = await this.village.send<AttachReply>({ type: 'pty:attach', managerId: id });
     // Replay the ring buffer in one go, so opening an hour later still shows
     // the history rather than an empty screen.
     if (r.buffer) this.term?.write(r.buffer);
@@ -168,7 +252,8 @@ export class TerminalComponent implements AfterViewInit, OnDestroy {
     if (!this.current()) return;
     try {
       this.fit?.fit();
-      const id = this.current();
+      // The size belongs to the terminal being shown, not to the manager.
+      const id = this.activeId();
       if (id && this.term) {
         void this.village.send({
           type: 'pty:resize',

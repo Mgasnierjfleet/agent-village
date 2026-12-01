@@ -86,6 +86,97 @@ export async function isRepo(dir) {
 }
 
 /**
+ * Who signs a commit we make on the user's behalf.
+ *
+ * A daemon has no tty, so an unconfigured identity is not a prompt — it is a
+ * failed commit. Only the missing half is supplied, so a user who set their
+ * name but not their email keeps their name.
+ */
+async function identityArgs(dir) {
+	const [name, email] = await Promise.all([
+		git(['config', '--get', 'user.name'], { cwd: dir }),
+		git(['config', '--get', 'user.email'], { cwd: dir }),
+	]);
+	const args = [];
+	if (!(name.ok && name.stdout)) args.push('-c', 'user.name=agent-village');
+	if (!(email.ok && email.stdout)) args.push('-c', 'user.email=agent-village@localhost');
+	return args;
+}
+
+/**
+ * Turn a plain folder into a repository, so it can become a society.
+ *
+ * A local project with no remote has always been welcome — `readRepoInfo`
+ * returns `origin: null` for it. Having no git at all is the real obstacle,
+ * and it is not a formality: the whole isolation model is `git worktree`, one
+ * workspace per manager carved from HEAD. No git, nowhere for an agent to work.
+ *
+ * WHICH IS WHY THE FIRST COMMIT IS PART OF THIS. A repository without a HEAD
+ * is worse than no repository: `worktree add` refuses it outright, and a
+ * worktree carved from an empty tree would hand the agent an empty project
+ * while looking like it worked. So the files that are already there are
+ * committed — respecting any .gitignore, since staging is git's own `add -A`.
+ *
+ * On failure the folder is left exactly as it was found: a half-made `.git`
+ * next to an error message is a trap for the next attempt.
+ */
+export async function initRepo(dir) {
+	const gitDir = path.join(dir, '.git');
+	const preexisting = fs.existsSync(gitDir);
+
+	const init = await git(['init', '-q', '-b', 'main'], { cwd: dir, timeout: 60_000 });
+	// `-b` arrived in git 2.28. An older git still initialises, just on whatever
+	// default branch name it was built with — which defaultBranchOf will read.
+	if (!init.ok) {
+		const plain = await git(['init', '-q'], { cwd: dir, timeout: 60_000 });
+		if (!plain.ok) {
+			return { ok: false, reason: shortGitError(plain, 'git init a échoué') };
+		}
+	}
+
+	const undo = () => {
+		if (preexisting) return;
+		try {
+			fs.rmSync(gitDir, { recursive: true, force: true });
+		} catch {
+			/* better a stray .git than a failure that fails */
+		}
+	};
+
+	// Staging a project that ships its node_modules is minutes of work, not
+	// seconds; the default two-minute budget is not enough to be sure.
+	const add = await git(['add', '-A'], { cwd: dir, timeout: 10 * 60_000 });
+	if (!add.ok) {
+		undo();
+		return { ok: false, reason: shortGitError(add, 'aucun fichier n’a pu être ajouté') };
+	}
+
+	// --allow-empty covers the empty folder, which is the common case for a
+	// project that is about to be started rather than adopted.
+	const commit = await git(
+		[...(await identityArgs(dir)), 'commit', '-q', '--allow-empty', '-m', 'Initial commit'],
+		{ cwd: dir, timeout: 10 * 60_000 },
+	);
+	if (!commit.ok) {
+		undo();
+		return { ok: false, reason: shortGitError(commit, 'le commit initial a échoué') };
+	}
+
+	const files = await git(['ls-files'], { cwd: dir });
+	return {
+		ok: true,
+		initialised: true,
+		committed: files.ok && files.stdout ? files.stdout.split('\n').filter(Boolean).length : 0,
+	};
+}
+
+/** git's last line, which is the one that says what went wrong. */
+function shortGitError(r, fallback) {
+	const raw = (r.stderr || r.error || '').split('\n').filter(Boolean).pop();
+	return raw ? `${fallback} : ${raw.slice(0, 200)}` : fallback;
+}
+
+/**
  * Default branch, best effort.
  *
  * `origin/HEAD` is the truth when it exists, but it is only populated by a

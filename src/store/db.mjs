@@ -61,6 +61,20 @@ CREATE TABLE IF NOT EXISTS society_agents (
   name          TEXT NOT NULL,
   PRIMARY KEY (society_id, name)
 );
+
+/*
+ * Which skills a society works with — same shape, same reasons.
+ *
+ * A separate table rather than a "kind" column on the one above: they are
+ * selected in different places, they are copied from different directories,
+ * and a row here naming a skill is not interchangeable with a row there naming
+ * a subagent. Two tables cost nothing and cannot be confused.
+ */
+CREATE TABLE IF NOT EXISTS society_skills (
+  society_id    TEXT NOT NULL REFERENCES societies(id) ON DELETE CASCADE,
+  name          TEXT NOT NULL,
+  PRIMARY KEY (society_id, name)
+);
 `;
 
 export function openDb(file = path.join(HOME, 'village.db')) {
@@ -125,6 +139,22 @@ export function openDb(file = path.join(HOME, 'village.db')) {
 			db.prepare('DELETE FROM society_agents WHERE society_id = ?').run(societyId);
 			const insert = db.prepare(
 				'INSERT OR IGNORE INTO society_agents (society_id, name) VALUES (?, ?)',
+			);
+			for (const name of names ?? []) insert.run(societyId, String(name));
+			flush();
+		},
+
+		/** The skills this society hires with. */
+		societySkills(societyId) {
+			return db
+				.prepare('SELECT name FROM society_skills WHERE society_id = ? ORDER BY name')
+				.all(societyId)
+				.map((r) => r.name);
+		},
+		setSocietySkills(societyId, names) {
+			db.prepare('DELETE FROM society_skills WHERE society_id = ?').run(societyId);
+			const insert = db.prepare(
+				'INSERT OR IGNORE INTO society_skills (society_id, name) VALUES (?, ?)',
 			);
 			for (const name of names ?? []) insert.run(societyId, String(name));
 			flush();

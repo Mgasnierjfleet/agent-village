@@ -74,6 +74,8 @@ export interface Society {
   managed: boolean;
   /** Subagent templates this society hires with — a subset of the library. */
   agents?: string[];
+  /** Skills this society hires with, chosen the same way. */
+  skills?: string[];
   managers: Manager[];
 }
 
@@ -115,10 +117,20 @@ export type OutboundMessage =
   | { type: 'society:add'; target: string }
   | { type: 'society:remove'; id: string }
   | { type: 'society:setAgents'; societyId: string; names: string[] }
-  | { type: 'manager:hire'; societyId: string; mission: string; agents?: string[] }
+  | { type: 'society:setSkills'; societyId: string; names: string[] }
+  | {
+      type: 'manager:hire';
+      societyId: string;
+      mission: string;
+      agents?: string[];
+      skills?: string[];
+    }
   | { type: 'manager:agents'; managerId: string }
   | { type: 'manager:agentAdd'; managerId: string; name: string }
   | { type: 'manager:agentRemove'; managerId: string; name: string }
+  | { type: 'manager:skills'; managerId: string }
+  | { type: 'manager:skillAdd'; managerId: string; name: string }
+  | { type: 'manager:skillRemove'; managerId: string; name: string }
   | { type: 'manager:reload'; managerId: string }
   | { type: 'agent:list' }
   | { type: 'agent:get'; name: string }
@@ -126,6 +138,12 @@ export type OutboundMessage =
   | { type: 'agent:remove'; name: string }
   | { type: 'agent:discover'; societyId: string }
   | { type: 'agent:import'; societyId: string; names: string[] }
+  | { type: 'skill:list' }
+  | { type: 'skill:get'; name: string }
+  | { type: 'skill:save'; skill: SkillTemplate }
+  | { type: 'skill:remove'; name: string }
+  | { type: 'skill:discover'; societyId: string }
+  | { type: 'skill:import'; societyId: string; names: string[] }
   | { type: 'manager:stop'; managerId: string }
   | { type: 'manager:wake'; managerId: string }
   | { type: 'manager:summary'; managerId: string }
@@ -133,6 +151,14 @@ export type OutboundMessage =
   | { type: 'manager:tree'; managerId: string }
   | { type: 'manager:fileDiff'; managerId: string; path: string }
   | { type: 'manager:dismiss'; managerId: string; force?: boolean }
+  | { type: 'preview:start'; managerId?: string; societyId?: string }
+  | { type: 'preview:stop'; managerId?: string; societyId?: string }
+  | { type: 'preview:status'; managerId?: string; societyId?: string }
+  | { type: 'preview:list' }
+  | { type: 'open:path'; managerId?: string; societyId?: string; mode?: 'files' | 'editor' }
+  | { type: 'open:tools' }
+  | { type: 'shell:open'; managerId: string }
+  | { type: 'shell:close'; managerId: string }
   | { type: 'pty:input'; managerId: string; data: string }
   | { type: 'pty:resize'; managerId: string; cols: number; rows: number }
   | { type: 'pty:attach'; managerId: string };
@@ -152,6 +178,28 @@ export interface AgentTemplate {
 
 export interface AgentListReply extends Reply {
   agents?: AgentTemplate[];
+}
+
+/**
+ * A skill — the `.claude/skills/<name>/` directory, split for editing.
+ *
+ * `files` is everything the skill bundles beside its `SKILL.md`: scripts,
+ * references, assets. The editor here only edits the `SKILL.md`, so the list
+ * is shown rather than hidden — a skill that carries scripts is one you should
+ * know not to treat as a single text file.
+ */
+export interface SkillTemplate {
+  name: string;
+  description: string;
+  /** Claude Code's own `allowed-tools` frontmatter key, kept verbatim. */
+  allowedTools?: string;
+  body?: string;
+  raw?: string;
+  files?: string[];
+}
+
+export interface SkillListReply extends Reply {
+  skills?: SkillTemplate[];
 }
 
 /** Every reply carries `ok`; the rest depends on the message. */
@@ -230,6 +278,8 @@ export interface AttachReply extends Reply {
 export interface AddSocietyReply extends Reply {
   name?: string;
   cloned?: boolean;
+  /** The folder was not a repository and the daemon made it one. */
+  initialised?: boolean;
 }
 
 /** A blocker worth telling the user about, pushed on the `alert` event. */
@@ -245,4 +295,34 @@ export type BacklogEvent = AlertEvent[];
 export interface PtyEvent {
   managerId: string;
   chunk: string;
+}
+
+/**
+ * A dev server the daemon started, so the project can actually be looked at.
+ *
+ * `starting` — the process is up but has not said where it listens yet.
+ * `headless` — it is up, and nothing is listening: plenty of `dev` scripts run
+ * a CLI or a watcher rather than a web server, and handing out a link to a
+ * refused connection would read as a broken app instead of a project that was
+ * never a website.
+ * `guessed` — nothing was announced, but the port we handed out answers, so
+ * the URL is inferred. Labelled rather than presented as fact.
+ */
+export interface Preview {
+  id: string;
+  label: string;
+  dir: string;
+  command: string;
+  port: number;
+  url: string | null;
+  guessed: boolean;
+  state: 'starting' | 'running' | 'headless' | 'stopped' | 'failed';
+  startedAt: number;
+  exitCode: number | null;
+  output: string[];
+}
+
+export interface PreviewReply extends Reply {
+  preview?: Preview | null;
+  already?: boolean;
 }

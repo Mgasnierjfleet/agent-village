@@ -6,8 +6,17 @@
  * click that lands on the wrong character.
  */
 import { describe, expect, it } from 'vitest';
-import { EDGE, centreOn, clamp, edgePush, step } from './camera';
-import { agentAt, hash, layout } from './layout';
+import {
+  MAX_SCALE,
+  MIN_SCALE,
+  centreOn,
+  clamp,
+  clampScale,
+  fitScale,
+  viewAt,
+  zoomTo,
+} from './camera';
+import { agentAt, hash, layout, officeAt, screenAt } from './layout';
 import { TILE } from './sprites';
 import type { Manager, Society, Subagent } from '../protocol';
 
@@ -27,37 +36,80 @@ describe('la caméra', () => {
     expect(clamp({ x: 0, y: 0 }, VIEW, small)).toEqual({ x: -100, y: -100 });
   });
 
-  it('pousse d’autant plus fort qu’on approche du bord', () => {
-    const near = edgePush({ x: 2, y: 150 }, VIEW);
-    const far = edgePush({ x: EDGE - 2, y: 150 }, VIEW);
-    expect(near.x).toBeLessThan(far.x);
-    expect(near.x).toBeGreaterThanOrEqual(-1);
-    expect(far.x).toBeLessThan(0);
+  it('centre sur un point', () => {
+    expect(centreOn({ x: 500, y: 400 }, VIEW, WORLD)).toEqual({ x: 300, y: 250 });
+  });
+});
+
+// ----------------------------------------------------------------- zoom
+
+/** The camera works in world pixels; the zoom takes the screen rectangle. */
+const SCREEN = { width: 1200, height: 900 };
+
+describe('le zoom', () => {
+  it('reste entre les bornes', () => {
+    expect(clampScale(999)).toBe(MAX_SCALE);
+    expect(clampScale(0.0001)).toBe(MIN_SCALE);
+    expect(clampScale(2)).toBe(2);
   });
 
-  it('ne pousse pas au centre', () => {
-    expect(edgePush({ x: 200, y: 150 }, VIEW)).toEqual({ x: 0, y: 0 });
+  it('un zoom couvre moins de monde', () => {
+    expect(viewAt(SCREEN, 3)).toEqual({ width: 400, height: 300 });
+    expect(viewAt(SCREEN, 1).width).toBeGreaterThan(viewAt(SCREEN, 3).width);
   });
 
   /*
-   * Releasing the mouse over another window used to leave the map sliding for
-   * ever, because the last known pointer was still pinned against an edge.
+   * The whole point of anchoring: zoom around the centre instead and whatever
+   * you pointed at slides away as you close in on it.
    */
-  it('ne pousse pas quand le pointeur a quitté la fenêtre', () => {
-    expect(edgePush(null, VIEW)).toEqual({ x: 0, y: 0 });
-    expect(edgePush({ x: -20, y: 150 }, VIEW)).toEqual({ x: 0, y: 0 });
-    expect(edgePush({ x: 200, y: 999 }, VIEW)).toEqual({ x: 0, y: 0 });
+  it('laisse le point sous le curseur exactement où il est', () => {
+    const world = { width: 4000, height: 3000 };
+    const cam = { x: 500, y: 400 };
+    const anchor = { x: 300, y: 200 };
+    const before = { x: cam.x + anchor.x / 2, y: cam.y + anchor.y / 2 };
+
+    const after = zoomTo(cam, 2, 4, anchor, SCREEN, world);
+    expect(after.scale).toBe(4);
+    expect(after.cam.x + anchor.x / after.scale).toBeCloseTo(before.x);
+    expect(after.cam.y + anchor.y / after.scale).toBeCloseTo(before.y);
   });
 
-  it('avance puis s’arrête net au bord', () => {
-    const moved = step({ x: 100, y: 100 }, { x: 1, y: 0 }, 0.1, VIEW, WORLD, 600);
-    expect(moved.x).toBeCloseTo(160);
-    const pinned = step({ x: 590, y: 0 }, { x: 1, y: 0 }, 1, VIEW, WORLD, 600);
-    expect(pinned.x).toBe(600);
+  it('ne laisse pas le zoom arrière sortir du monde', () => {
+    const world = { width: 900, height: 700 };
+    const out = zoomTo({ x: 0, y: 0 }, 3, 0.5, { x: 0, y: 0 }, SCREEN, world);
+    // Zoomed out past the world's size, the camera centres it rather than
+    // leaving the village pinned in a corner.
+    expect(out.cam).toEqual(clamp(out.cam, viewAt(SCREEN, out.scale), world));
   });
 
-  it('centre sur un point', () => {
-    expect(centreOn({ x: 500, y: 400 }, VIEW, WORLD)).toEqual({ x: 300, y: 250 });
+  it('borne aussi le zoom demandé', () => {
+    expect(zoomTo({ x: 0, y: 0 }, 3, 50, { x: 0, y: 0 }, SCREEN, WORLD).scale).toBe(MAX_SCALE);
+    expect(zoomTo({ x: 0, y: 0 }, 3, 0, { x: 0, y: 0 }, SCREEN, WORLD).scale).toBe(MIN_SCALE);
+  });
+
+  it('cadre le village entier', () => {
+    // A world twice as wide as the screen has to be halved to fit.
+    const wide = { width: 2400, height: 900 };
+    expect(fitScale(SCREEN, wide, 0)).toBeCloseTo(0.5);
+    // And the tighter of the two axes is the one that decides.
+    const tall = { width: 1200, height: 1800 };
+    expect(fitScale(SCREEN, tall, 0)).toBeCloseTo(0.5);
+  });
+
+  /*
+   * The floor wins over the fit. A village too large to show at MIN_SCALE is
+   * shown at MIN_SCALE and panned, rather than at a zoom where a character is
+   * a single pixel — at which point "seeing the whole village" is a lie.
+   */
+  it('ne descend pas sous la borne pour cadrer un monde énorme', () => {
+    expect(fitScale(SCREEN, { width: 40000, height: 30000 })).toBe(MIN_SCALE);
+  });
+
+  it('un monde cadré tient dans la fenêtre', () => {
+    const world = { width: 3000, height: 2000 };
+    const scale = fitScale(SCREEN, world);
+    expect(world.width * scale).toBeLessThanOrEqual(SCREEN.width);
+    expect(world.height * scale).toBeLessThanOrEqual(SCREEN.height);
   });
 });
 
@@ -215,6 +267,85 @@ describe('la disposition du village', () => {
     m.blocker = { kind: 'permission', label: 'curl *', hash: 'h' };
     expect(layout([society('s', [m])]).offices[0].blocked).toBe(true);
     expect(layout([society('s', [manager('m2', 'village/b')])]).offices[0].blocked).toBe(false);
+  });
+});
+
+describe('les écrans du village', () => {
+  /*
+   * Two kinds, and the difference is the point: the one in front of an office
+   * runs the repository, the one at a desk runs THAT worktree — what this
+   * manager built, which is the thing worth comparing.
+   */
+  it('donne un écran à chaque société et un à chaque poste', () => {
+    const map = layout([
+      society('s', [manager('m1', 'village/a'), manager('m2', 'village/b')]),
+      society('vide', []),
+    ]);
+
+    const shopfronts = map.screens.filter((s) => s.kind === 'society');
+    const desks = map.screens.filter((s) => s.kind === 'desk');
+    // Even a society with nobody in it gets one: there is still a repo to run.
+    expect(shopfronts.length).toBe(2);
+    expect(desks.map((d) => d.managerId).sort()).toEqual(['m1', 'm2']);
+  });
+
+  it('la clé est celle que le daemon utilise', () => {
+    const map = layout([society('s', [manager('m1', 'village/a')])]);
+    expect(map.screens.find((s) => s.kind === 'desk')!.key).toBe('m1');
+    expect(map.screens.find((s) => s.kind === 'society')!.key).toBe('soc:s');
+  });
+
+  /*
+   * A worktree can hold several managers; the preview runs the DIRECTORY they
+   * share, so one screen serves the pod rather than one per person.
+   */
+  it('un poste partagé n’a qu’un écran', () => {
+    const m1 = manager('m1', 'village/a');
+    const m2 = manager('m2', 'village/b');
+    m2.worktreePath = m1.worktreePath;
+    const map = layout([society('s', [m1, m2])]);
+    expect(map.screens.filter((s) => s.kind === 'desk').length).toBe(1);
+  });
+
+  it('les écrans de poste restent dans les murs', () => {
+    const office = layout([
+      society('s', ['a', 'b', 'c', 'd'].map((n) => manager(`m${n}`, `village/${n}`))),
+    ]).offices[0];
+    const map = layout([
+      society('s', ['a', 'b', 'c', 'd'].map((n) => manager(`m${n}`, `village/${n}`))),
+    ]);
+    for (const s of map.screens.filter((x) => x.kind === 'desk')) {
+      expect(s.x).toBeGreaterThanOrEqual(office.x);
+      expect(s.y).toBeGreaterThanOrEqual(office.y);
+      expect(s.x + TILE).toBeLessThanOrEqual(office.x + office.w);
+      expect(s.y + TILE).toBeLessThanOrEqual(office.y + office.h);
+    }
+  });
+
+  it('ne recouvre ni un poste ni un siège de sous-agent', () => {
+    const map = layout([society('s', [manager('m1', 'village/a', [subagent('s1'), subagent('s2')])])]);
+    const screen = map.screens.find((s) => s.kind === 'desk')!;
+    // Nothing else may answer where the glass is.
+    expect(agentAt(map, { x: screen.x + 2, y: screen.y + 2 })).toBeNull();
+  });
+
+  it('trouve l’écran sous le point, et rien ailleurs', () => {
+    const map = layout([society('s', [manager('m1', 'village/a')])]);
+    const screen = map.screens.find((s) => s.kind === 'desk')!;
+    expect(screenAt(map, { x: screen.x + 3, y: screen.y + 3 })?.key).toBe('m1');
+    expect(screenAt(map, { x: screen.x - 40, y: screen.y - 40 })).toBeNull();
+  });
+
+  /*
+   * The society screen sits inside the office rectangle, so both hit tests
+   * answer for that point — the canvas asks the screen first, and this is the
+   * shape that makes the order matter rather than a detail of the renderer.
+   */
+  it('l’écran d’une société est bien devant elle, pas ailleurs', () => {
+    const map = layout([society('s', [manager('m1', 'village/a')])]);
+    const screen = map.screens.find((x) => x.kind === 'society')!;
+    expect(officeAt(map, { x: screen.x + 3, y: screen.y + 3 })?.id).toBe('s');
+    expect(screenAt(map, { x: screen.x + 3, y: screen.y + 3 })?.key).toBe('soc:s');
   });
 });
 

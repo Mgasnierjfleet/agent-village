@@ -1,10 +1,15 @@
 /**
- * The camera, Age-of-Empires style: push the pointer against an edge and the
- * world scrolls that way.
+ * The camera: where the village is looked at from, and how close.
  *
  * Kept as pure functions over a plain object so the awkward parts — clamping
- * at the borders, the dead zone, what happens when the world is smaller than
- * the window — are testable without a canvas or a mouse.
+ * at the borders, holding the point under the cursor still while zooming, what
+ * happens when the world is smaller than the window — are testable without a
+ * canvas or a mouse.
+ *
+ * Panning is drag only. Edge-scrolling was here first, Age-of-Empires style,
+ * and it was removed: the pointer has to cross the edge of the map to reach
+ * anything else on screen, so the world slid away every time you went for the
+ * terminal or a panel.
  */
 
 export interface Camera {
@@ -23,10 +28,27 @@ export interface World {
   height: number;
 }
 
-/** How close to an edge the pointer must be before the world moves. */
-export const EDGE = 48;
-/** World pixels per second at full push. */
-export const SPEED = 620;
+/**
+ * Zoom bounds, in screen pixels per world pixel.
+ *
+ * The floor is what makes "show me the whole village" possible when the fleet
+ * is large; the ceiling is where a 16px tile fills a sixth of the screen and
+ * there is nothing left to magnify.
+ */
+export const MIN_SCALE = 0.3;
+export const MAX_SCALE = 6;
+/** The scale the village is drawn at by default. Pixel art wants an integer. */
+export const DEFAULT_SCALE = 3;
+
+export function clampScale(scale: number): number {
+  if (!Number.isFinite(scale)) return DEFAULT_SCALE;
+  return Math.min(MAX_SCALE, Math.max(MIN_SCALE, scale));
+}
+
+/** The viewport in world pixels: what those screen pixels actually cover. */
+export function viewAt(screen: Viewport, scale: number): Viewport {
+  return { width: screen.width / scale, height: screen.height / scale };
+}
 
 /**
  * Clamp the camera inside the world.
@@ -47,46 +69,44 @@ export function clamp(cam: Camera, view: Viewport, world: World): Camera {
 }
 
 /**
- * How hard the pointer is pushing each axis, from -1 to 1.
+ * Zoom, keeping the world point under `anchor` exactly where it is.
  *
- * Ramped rather than binary: the closer to the edge, the faster, which makes
- * the scroll feel driven instead of switched on. A pointer outside the window
- * counts as no push at all — releasing the mouse over another window should
- * not leave the map sliding forever.
+ * Zooming around the centre of the screen is the obvious implementation and
+ * the wrong one: whatever you pointed at drifts away as you close in on it, so
+ * you chase it with the mouse. `anchor` is in screen pixels from the canvas
+ * corner — the same space a wheel event reports.
  */
-export function edgePush(
-  pointer: { x: number; y: number } | null,
-  view: Viewport,
-  edge = EDGE,
-): { x: number; y: number } {
-  if (!pointer) return { x: 0, y: 0 };
-  const { x, y } = pointer;
-  if (x < 0 || y < 0 || x > view.width || y > view.height) return { x: 0, y: 0 };
-
-  const axis = (value: number, size: number) => {
-    if (value < edge) return -(1 - value / edge);
-    if (value > size - edge) return 1 - (size - value) / edge;
-    return 0;
-  };
+export function zoomTo(
+  cam: Camera,
+  scale: number,
+  next: number,
+  anchor: { x: number; y: number },
+  screen: Viewport,
+  world: World,
+): { cam: Camera; scale: number } {
+  const to = clampScale(next);
+  const point = { x: cam.x + anchor.x / scale, y: cam.y + anchor.y / scale };
   return {
-    x: Math.max(-1, Math.min(1, axis(x, view.width))),
-    y: Math.max(-1, Math.min(1, axis(y, view.height))),
+    cam: clamp(
+      { x: point.x - anchor.x / to, y: point.y - anchor.y / to },
+      viewAt(screen, to),
+      world,
+    ),
+    scale: to,
   };
 }
 
-/** Advance the camera by one frame. `dt` is in seconds. */
-export function step(
-  cam: Camera,
-  push: { x: number; y: number },
-  dt: number,
-  view: Viewport,
-  world: World,
-  speed = SPEED,
-): Camera {
-  return clamp(
-    { x: cam.x + push.x * speed * dt, y: cam.y + push.y * speed * dt },
-    view,
-    world,
+/**
+ * The largest scale at which the whole world still fits on screen.
+ *
+ * The margin keeps the outermost offices off the window frame — a village
+ * touching all four edges reads as cut off rather than as fully shown.
+ */
+export function fitScale(screen: Viewport, world: World, margin = 32): number {
+  const w = Math.max(1, world.width);
+  const h = Math.max(1, world.height);
+  return clampScale(
+    Math.min((screen.width - margin) / w, (screen.height - margin) / h),
   );
 }
 

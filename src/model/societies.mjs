@@ -2,14 +2,14 @@
  * Society lifecycle — adding a project to the village.
  *
  * Every path here returns {ok, ...} rather than throwing. These are actions a
- * user triggers by typing, so the five ways they go wrong (not a repository,
- * unreachable URL, already added, refused protocol, no origin) must each
- * produce a readable sentence, never a stack trace in a browser console.
+ * user triggers by typing, so the ways they go wrong (unreachable URL, already
+ * added, refused protocol, folder that cannot be made into a repository) must
+ * each produce a readable sentence, never a stack trace in a browser console.
  */
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { isRepo, readRepoInfo, cloneRepo, validateRemoteUrl } from '../git/repo.mjs';
+import { isRepo, initRepo, readRepoInfo, cloneRepo, validateRemoteUrl } from '../git/repo.mjs';
 
 const newId = () => crypto.randomBytes(6).toString('hex');
 
@@ -38,8 +38,14 @@ export async function addFromPath(db, dir) {
 	if (!target) return { ok: false, error: 'chemin vide' };
 	if (!fs.existsSync(target)) return { ok: false, error: `chemin introuvable : ${target}` };
 	if (!fs.statSync(target).isDirectory()) return { ok: false, error: 'ce n’est pas un dossier' };
+	// A folder that is not yet a repository is not a refusal: git is how the
+	// village isolates agents, so it is set up rather than demanded. Only the
+	// remote stays optional — a purely local project is a full society.
+	let initialised = false;
 	if (!(await isRepo(target))) {
-		return { ok: false, error: 'ce dossier n’est pas un dépôt git' };
+		const init = await initRepo(target);
+		if (!init.ok) return { ok: false, error: init.reason };
+		initialised = true;
 	}
 
 	const info = await readRepoInfo(target);
@@ -58,7 +64,7 @@ export async function addFromPath(db, dir) {
 		origin: info.origin,
 		defaultBranch: info.defaultBranch,
 	});
-	return { ok: true, id, name: info.name, origin: info.origin, cloned: false };
+	return { ok: true, id, name: info.name, origin: info.origin, cloned: false, initialised };
 }
 
 export async function addFromUrl(db, url, { root } = {}) {

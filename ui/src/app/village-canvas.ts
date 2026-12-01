@@ -7,9 +7,9 @@
  * being deterministic — the same fleet must land on the same tiles every tick,
  * or the village reshuffles itself once a second.
  *
- * The camera scrolls when the pointer pushes a window edge, Age of Empires
- * style, and drag-panning works too because edge-scrolling alone is miserable
- * on a trackpad.
+ * You move by dragging and you zoom with the wheel. Both are needed: dragging
+ * alone cannot show you a fleet that no longer fits on screen, and the zoom is
+ * what turns "thirty agents somewhere" into one glance.
  */
 import {
   AfterViewInit,
@@ -25,21 +25,41 @@ import {
   signal,
   viewChild,
 } from '@angular/core';
-import type { Manager, Society } from './protocol';
-import { type Camera, centreOn, clamp, edgePush, step } from './pixel/camera';
+import type { Manager, Preview, Society } from './protocol';
+import {
+  type Camera,
+  DEFAULT_SCALE,
+  MAX_SCALE,
+  MIN_SCALE,
+  centreOn,
+  clamp,
+  fitScale,
+  viewAt,
+  zoomTo,
+} from './pixel/camera';
 import {
   type AgentSpot,
   type MapLayout,
   type Office,
+  type ScreenSpot,
   agentAt,
   hash,
   layout,
   officeAt,
+  screenAt,
 } from './pixel/layout';
 import { TILE, type SpriteSet, buildSprites } from './pixel/sprites';
 
-/** World pixels per screen pixel. Pixel art wants an integer. */
-const SCALE = 3;
+/**
+ * Below this zoom, one tile is a few screen pixels across: its speckles are
+ * invisible and drawing tens of thousands of them per frame is all they cost.
+ * Flat fills read identically from that far out, and keep the wheel smooth.
+ */
+const TEXTURE_SCALE = 1;
+/** A branch name per desk turns into a grey mat once the desks are this close. */
+const DESK_LABEL_SCALE = 1.4;
+/** One wheel notch. Multiplicative, so zooming out undoes zooming in exactly. */
+const WHEEL_STEP = 1.0015;
 
 @Component({
   selector: 'app-village-canvas',
@@ -47,7 +67,17 @@ const SCALE = 3;
   host: { class: 'village-map' },
   template: `
     <canvas #cv (pointerdown)="onDown($event)" (pointermove)="onMove($event)"
-            (pointerup)="onUp($event)" (pointerleave)="onLeave()"></canvas>
+            (pointerup)="onUp($event)" (pointerleave)="onLeave()"
+            (wheel)="onWheel($event)" (contextmenu)="onRightClick($event)"></canvas>
+
+    <div class="vm-zoom">
+      <button type="button" (click)="zoomBy(1 / 1.4)" [disabled]="scale() <= min"
+              title="Dézoomer">−</button>
+      <button type="button" class="vm-zoom-level" (click)="fit()"
+              title="Voir tout le village">{{ zoomLabel() }}</button>
+      <button type="button" (click)="zoomBy(1.4)" [disabled]="scale() >= max"
+              title="Zoomer">+</button>
+    </div>
 
     @if (hovered(); as h) {
       <div class="vm-tip" [style.left.px]="tip().x" [style.top.px]="tip().y">
@@ -57,34 +87,54 @@ const SCALE = 3;
       </div>
     }
 
+    @if (hoveredScreen(); as s) {
+      <div class="vm-tip" [style.left.px]="tip().x" [style.top.px]="tip().y">
+        <b>{{ s.kind === 'society' ? 'Le dépôt : ' + s.label : 'Le travail de ' + s.label }}</b>
+        <span>{{ screenHint(s) }}</span>
+      </div>
+    }
+
     @if (!societies().length) {
       <p class="vm-empty">
         Aucune société. Ajoute un dépôt avec « + Société » pour peupler le village.
       </p>
     }
 
-    <div class="vm-help">déplace-toi en poussant les bords · clic-glisser aussi · clic sur un manager pour son terminal</div>
+    <div class="vm-help">
+      clic-glisser pour te déplacer · molette pour zoomer · clic sur un manager pour son terminal ·
+      clic sur un écran pour lancer le projet, clic droit pour l’éteindre
+    </div>
   `,
 })
 export class VillageCanvasComponent implements AfterViewInit, OnDestroy {
   readonly societies = input.required<Society[]>();
+  /** Running dev servers, by preview key. Drawn on the screens. */
+  readonly previews = input<Record<string, Preview>>({});
   readonly managerClick = output<Manager>();
   readonly societyClick = output<Society>();
+  readonly screenClick = output<ScreenSpot>();
+  readonly screenStop = output<ScreenSpot>();
 
   private readonly canvasRef = viewChild.required<ElementRef<HTMLCanvasElement>>('cv');
   private readonly host = inject(ElementRef<HTMLElement>);
 
   readonly hovered = signal<AgentSpot | null>(null);
+  readonly hoveredScreen = signal<ScreenSpot | null>(null);
   readonly tip = signal({ x: 0, y: 0 });
+
+  /** Screen pixels per world pixel. A signal because the controls show it. */
+  readonly scale = signal(DEFAULT_SCALE);
+  /** 100% is the scale the village was designed at, not an arbitrary 1:1. */
+  readonly zoomLabel = computed(() => `${Math.round((this.scale() / DEFAULT_SCALE) * 100)} %`);
+  protected readonly min = MIN_SCALE;
+  protected readonly max = MAX_SCALE;
 
   private sprites: SpriteSet | null = null;
   private ctx: CanvasRenderingContext2D | null = null;
   private raf = 0;
-  private last = 0;
   private frame = 0;
 
   private cam: Camera = { x: 0, y: 0 };
-  private pointer: { x: number; y: number } | null = null;
   private dragFrom: { x: number; y: number; cam: Camera } | null = null;
   private moved = false;
   private centred = false;
@@ -108,7 +158,6 @@ export class VillageCanvasComponent implements AfterViewInit, OnDestroy {
     this.ctx = canvas.getContext('2d');
     this.resize();
     window.addEventListener('resize', this.onResize);
-    this.last = performance.now();
     this.raf = requestAnimationFrame((t) => this.loop(t));
   }
 
@@ -117,9 +166,15 @@ export class VillageCanvasComponent implements AfterViewInit, OnDestroy {
     window.removeEventListener('resize', this.onResize);
   }
 
-  private view() {
+  /** The canvas, in screen pixels. */
+  private screen() {
     const el = this.host.nativeElement as HTMLElement;
-    return { width: el.clientWidth / SCALE, height: el.clientHeight / SCALE };
+    return { width: el.clientWidth, height: el.clientHeight };
+  }
+
+  /** The same rectangle in world pixels — what the current zoom covers. */
+  private view() {
+    return viewAt(this.screen(), this.scale());
   }
 
   private resize(): void {
@@ -140,11 +195,11 @@ export class VillageCanvasComponent implements AfterViewInit, OnDestroy {
   }
 
   onMove(e: PointerEvent): void {
-    this.pointer = { x: e.offsetX / SCALE, y: e.offsetY / SCALE };
+    const scale = this.scale();
 
     if (this.dragFrom) {
-      const dx = (e.offsetX - this.dragFrom.x) / SCALE;
-      const dy = (e.offsetY - this.dragFrom.y) / SCALE;
+      const dx = (e.offsetX - this.dragFrom.x) / scale;
+      const dy = (e.offsetY - this.dragFrom.y) / scale;
       if (Math.abs(dx) > 2 || Math.abs(dy) > 2) this.moved = true;
       this.cam = clamp(
         { x: this.dragFrom.cam.x - dx, y: this.dragFrom.cam.y - dy },
@@ -154,10 +209,52 @@ export class VillageCanvasComponent implements AfterViewInit, OnDestroy {
       return;
     }
 
-    const world = { x: this.cam.x + this.pointer.x, y: this.cam.y + this.pointer.y };
-    const hit = agentAt(this.map(), world);
+    const world = { x: this.cam.x + e.offsetX / scale, y: this.cam.y + e.offsetY / scale };
+    // Screens first: one standing in a room is drawn over the floor, so the
+    // glass has to answer for the click before the society behind it does.
+    const screen = screenAt(this.map(), world);
+    const hit = screen ? null : agentAt(this.map(), world);
+    this.hoveredScreen.set(screen);
     this.hovered.set(hit);
-    if (hit) this.tip.set({ x: e.offsetX + 14, y: e.offsetY + 14 });
+    if (hit || screen) this.tip.set({ x: e.offsetX + 14, y: e.offsetY + 14 });
+  }
+
+  /**
+   * The wheel zooms on the pointer, with no modifier.
+   *
+   * `deltaY` is normalised because a trackpad sends a stream of small pixel
+   * deltas and a mouse a few large line-sized ones; without it the same gesture
+   * is either imperceptible or a jump across the whole range.
+   */
+  onWheel(e: WheelEvent): void {
+    e.preventDefault();
+    const px = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaMode === 2 ? e.deltaY * 400 : e.deltaY;
+    this.zoomAround({ x: e.offsetX, y: e.offsetY }, this.scale() * WHEEL_STEP ** -px);
+  }
+
+  /** The buttons zoom on the middle of the map, which is where you are looking. */
+  zoomBy(factor: number): void {
+    const s = this.screen();
+    this.zoomAround({ x: s.width / 2, y: s.height / 2 }, this.scale() * factor);
+  }
+
+  /**
+   * Frame the whole village.
+   *
+   * Never magnifies past the natural scale: fitting a single small office to
+   * the window would blow it up to a cartoon, and "tout le village" is a
+   * request to see everything, not to fill the screen.
+   */
+  fit(): void {
+    const map = this.map();
+    this.scale.set(Math.min(DEFAULT_SCALE, fitScale(this.screen(), map)));
+    this.cam = centreOn({ x: map.width / 2, y: map.height / 2 }, this.view(), map);
+  }
+
+  private zoomAround(anchor: { x: number; y: number }, next: number): void {
+    const zoomed = zoomTo(this.cam, this.scale(), next, anchor, this.screen(), this.map());
+    this.cam = zoomed.cam;
+    this.scale.set(zoomed.scale);
   }
 
   onUp(e: PointerEvent): void {
@@ -166,7 +263,15 @@ export class VillageCanvasComponent implements AfterViewInit, OnDestroy {
     this.moved = false;
     if (wasDrag) return; // a pan is not a click
 
-    const world = { x: this.cam.x + e.offsetX / SCALE, y: this.cam.y + e.offsetY / SCALE };
+    const scale = this.scale();
+    const world = { x: this.cam.x + e.offsetX / scale, y: this.cam.y + e.offsetY / scale };
+
+    const screen = screenAt(this.map(), world);
+    if (screen) {
+      this.screenClick.emit(screen);
+      return;
+    }
+
     const hit = agentAt(this.map(), world);
 
     if (hit) {
@@ -186,30 +291,59 @@ export class VillageCanvasComponent implements AfterViewInit, OnDestroy {
   }
 
   onLeave(): void {
-    this.pointer = null;
     this.hovered.set(null);
+    this.hoveredScreen.set(null);
     this.dragFrom = null;
+  }
+
+  /**
+   * A right-click on a lit screen turns it off.
+   *
+   * Secondary action, secondary button — and it is the only way to stop a
+   * server without leaving the map. It is written in the tooltip because a
+   * gesture nobody is told about does not exist.
+   */
+  onRightClick(e: MouseEvent): void {
+    const scale = this.scale();
+    const world = { x: this.cam.x + e.offsetX / scale, y: this.cam.y + e.offsetY / scale };
+    const screen = screenAt(this.map(), world);
+    if (!screen) return; // elsewhere on the map, leave the browser menu alone
+    e.preventDefault();
+    if (this.isLive(screen)) this.screenStop.emit(screen);
+  }
+
+  private isLive(s: ScreenSpot): boolean {
+    const state = this.previews()[s.key]?.state;
+    return state === 'running' || state === 'starting' || state === 'headless';
+  }
+
+  /** What clicking this screen will do, said before it is clicked. */
+  screenHint(s: ScreenSpot): string {
+    const p = this.previews()[s.key];
+    switch (p?.state) {
+      case 'running':
+        return `en ligne sur ${p.url} — clic pour ouvrir · clic droit pour éteindre`;
+      case 'starting':
+        return 'démarrage… · clic droit pour arrêter';
+      case 'headless':
+        return 'tourne, mais rien ne répond sur un port · clic droit pour éteindre';
+      case 'failed':
+        return 'le serveur s’est arrêté — clic pour réessayer';
+      default:
+        return 'clic pour lancer le projet';
+    }
   }
 
   // ------------------------------------------------------------- render
 
   private loop(now: number): void {
-    const dt = Math.min(0.05, (now - this.last) / 1000);
-    this.last = now;
     this.frame = now;
 
-    if (!this.dragFrom) {
-      this.cam = step(this.cam, edgePush(this.pointer, this.view()), dt, this.view(), this.map());
-    }
-
-    // The first frame with a real map is the one worth centring on.
+    // The first frame with a real map is the one worth framing. Opening on the
+    // whole village is the only view that tells you how large the fleet is.
     if (!this.centred && this.map().offices.length) {
       this.centred = true;
-      this.cam = centreOn(
-        { x: this.map().width / 2, y: this.map().height / 2 },
-        this.view(),
-        this.map(),
-      );
+      this.fit();
     }
 
     this.draw();
@@ -222,6 +356,7 @@ export class VillageCanvasComponent implements AfterViewInit, OnDestroy {
     if (!ctx || !sp) return;
 
     const canvas = this.canvasRef().nativeElement;
+    const scale = this.scale();
     const view = this.view();
     const map = this.map();
 
@@ -230,10 +365,102 @@ export class VillageCanvasComponent implements AfterViewInit, OnDestroy {
     ctx.fillStyle = '#20304a';
     ctx.fillRect(0, 0, canvas.width, canvas.height);
 
-    ctx.setTransform(SCALE, 0, 0, SCALE, 0, 0);
-    ctx.translate(-Math.round(this.cam.x), -Math.round(this.cam.y));
+    /*
+     * The camera is rounded in SCREEN pixels, not world ones. At a fractional
+     * zoom a whole world pixel is a fraction of a screen pixel, so rounding
+     * there leaves the tile grid crawling as you drag.
+     */
+    ctx.setTransform(
+      scale,
+      0,
+      0,
+      scale,
+      -Math.round(this.cam.x * scale),
+      -Math.round(this.cam.y * scale),
+    );
 
-    // Ground: only the tiles the viewport can actually see.
+    this.ground(ctx, sp, view, map, scale);
+
+    for (const office of map.offices) {
+      this.room(ctx, sp, office, scale);
+    }
+
+    // After the rooms: a screen stands in front of what it belongs to.
+    for (const s of map.screens) {
+      this.display(ctx, sp, s);
+    }
+
+    /*
+     * All text last, and outside the world transform, so nothing drawn later
+     * covers a label and every label is sharp.
+     */
+    const deskLabels = scale >= DESK_LABEL_SCALE;
+    for (const office of map.offices) {
+      this.text(
+        { x: office.x + office.w / 2, y: office.y + office.h - TILE * 0.55 },
+        office.name,
+        {
+          size: scale < TEXTURE_SCALE ? 11 : 13,
+          color: office.blocked ? '#8a4a08' : '#2a2118',
+          plate: undefined,
+        },
+      );
+      /*
+       * A branch per desk is worth reading until the desks are closer together
+       * than the labels are wide — past that it is a grey mat over the village,
+       * and the office name is the only thing you can still act on.
+       */
+      if (!deskLabels) continue;
+      for (const desk of office.desks) {
+        this.text({ x: desk.x + TILE, y: desk.y - 4 }, shortBranch(desk.branch), {
+          size: 11,
+          weight: '500',
+          color: '#cfe0ff',
+          plate: 'rgba(10,14,22,0.72)',
+        });
+      }
+    }
+
+    // The port under a lit screen: the one thing about a running server that
+    // is worth reading from across the village.
+    if (deskLabels) {
+      for (const s of map.screens) {
+        const p = this.previews()[s.key];
+        if (p?.state !== 'running' || !p.port) continue;
+        this.text({ x: s.x + TILE / 2, y: s.y + TILE + 3 }, `:${p.port}`, {
+          size: 10,
+          weight: '600',
+          color: '#4ec98a',
+          plate: 'rgba(10,14,22,0.72)',
+        });
+      }
+    }
+  }
+
+  /**
+   * Grass, path and water under everything.
+   *
+   * The tile loop is bounded by the VIEWPORT, so zooming out grows it with the
+   * square of the distance: at the far end that is forty thousand `drawImage`
+   * calls a frame, for speckles smaller than one screen pixel. Below
+   * `TEXTURE_SCALE` two rectangles say the same thing.
+   */
+  private ground(
+    ctx: CanvasRenderingContext2D,
+    sp: SpriteSet,
+    view: { width: number; height: number },
+    map: MapLayout,
+    scale: number,
+  ): void {
+    if (scale < TEXTURE_SCALE) {
+      ctx.fillStyle = '#3a6fb0'; // water
+      ctx.fillRect(this.cam.x - 2, this.cam.y - 2, view.width + 4, view.height + 4);
+      ctx.fillStyle = '#3f8f4f'; // grass
+      ctx.fillRect(0, 0, map.width, map.height);
+      return;
+    }
+
+    // Only the tiles the viewport can actually see.
     const x0 = Math.floor(this.cam.x / TILE) - 1;
     const y0 = Math.floor(this.cam.y / TILE) - 1;
     const x1 = Math.ceil((this.cam.x + view.width) / TILE) + 1;
@@ -249,67 +476,64 @@ export class VillageCanvasComponent implements AfterViewInit, OnDestroy {
         ctx.drawImage(tile, wx, wy);
       }
     }
-
-    for (const office of map.offices) {
-      this.room(ctx, sp, office);
-    }
-
-    /*
-     * All text last, and outside the world transform, so nothing drawn later
-     * covers a label and every label is sharp.
-     */
-    for (const office of map.offices) {
-      this.text(
-        { x: office.x + office.w / 2, y: office.y + office.h - TILE * 0.55 },
-        office.name,
-        { size: 13, color: office.blocked ? '#8a4a08' : '#2a2118', plate: undefined },
-      );
-      for (const desk of office.desks) {
-        this.text({ x: desk.x + TILE, y: desk.y - 4 }, shortBranch(desk.branch), {
-          size: 11,
-          weight: '500',
-          color: '#cfe0ff',
-          plate: 'rgba(10,14,22,0.72)',
-        });
-      }
-    }
   }
 
   /** One office: floor, walls, desks, then the people at them. */
-  private room(ctx: CanvasRenderingContext2D, sp: SpriteSet, office: Office): void {
+  private room(
+    ctx: CanvasRenderingContext2D,
+    sp: SpriteSet,
+    office: Office,
+    scale: number,
+  ): void {
     const cols = Math.round(office.w / TILE);
     const rows = Math.round(office.h / TILE);
 
-    // Floor, inset by the wall band.
-    for (let ty = 1; ty < rows; ty++) {
+    if (scale < TEXTURE_SCALE) {
+      /*
+       * The same bands, painted flat. From this far out a room is a shape with
+       * people in it; planks, windows and pot plants are all sub-pixel, and the
+       * floor alone is as many tiles again as the whole map outside.
+       */
+      ctx.fillStyle = '#7a5a3c'; // floor
+      ctx.fillRect(office.x, office.y + TILE, office.w, office.h - TILE);
+      ctx.fillStyle = '#3a4152'; // back wall
+      ctx.fillRect(office.x, office.y, office.w, TILE);
+      ctx.fillStyle = '#6b4a35'; // side and bottom bands
+      ctx.fillRect(office.x, office.y + TILE, TILE, office.h - TILE);
+      ctx.fillRect(office.x + office.w - TILE, office.y + TILE, TILE, office.h - TILE);
+      ctx.fillRect(office.x, office.y + office.h - TILE, office.w, TILE);
+    } else {
+      // Floor, inset by the wall band.
+      for (let ty = 1; ty < rows; ty++) {
+        for (let tx = 0; tx < cols; tx++) {
+          const n = hash(`${office.id}-f-${tx}-${ty}`);
+          ctx.drawImage(sp.floor[n > 0.5 ? 1 : 0], office.x + tx * TILE, office.y + ty * TILE);
+        }
+      }
+
+      // Back wall along the top, with a window every few tiles.
       for (let tx = 0; tx < cols; tx++) {
-        const n = hash(`${office.id}-f-${tx}-${ty}`);
-        ctx.drawImage(sp.floor[n > 0.5 ? 1 : 0], office.x + tx * TILE, office.y + ty * TILE);
+        ctx.drawImage(sp.wallBack, office.x + tx * TILE, office.y);
+        if (tx > 1 && tx < cols - 2 && tx % 4 === 2) {
+          ctx.drawImage(sp.window, office.x + tx * TILE, office.y);
+        }
       }
-    }
-
-    // Back wall along the top, with a window every few tiles.
-    for (let tx = 0; tx < cols; tx++) {
-      ctx.drawImage(sp.wallBack, office.x + tx * TILE, office.y);
-      if (tx > 1 && tx < cols - 2 && tx % 4 === 2) {
-        ctx.drawImage(sp.window, office.x + tx * TILE, office.y);
+      // Side and bottom bands, so the room is visibly enclosed.
+      for (let ty = 1; ty < rows; ty++) {
+        ctx.drawImage(sp.wallSide, office.x, office.y + ty * TILE);
+        ctx.drawImage(sp.wallSide, office.x + (cols - 1) * TILE, office.y + ty * TILE);
       }
-    }
-    // Side and bottom bands, so the room is visibly enclosed.
-    for (let ty = 1; ty < rows; ty++) {
-      ctx.drawImage(sp.wallSide, office.x, office.y + ty * TILE);
-      ctx.drawImage(sp.wallSide, office.x + (cols - 1) * TILE, office.y + ty * TILE);
-    }
-    for (let tx = 0; tx < cols; tx++) {
-      ctx.drawImage(sp.wallSide, office.x + tx * TILE, office.y + (rows - 1) * TILE);
-    }
+      for (let tx = 0; tx < cols; tx++) {
+        ctx.drawImage(sp.wallSide, office.x + tx * TILE, office.y + (rows - 1) * TILE);
+      }
 
-    // A blank whiteboard: decoration, not a label. The name goes on the sign.
-    ctx.drawImage(sp.board, office.x + TILE, office.y + 2);
+      // A blank whiteboard: decoration, not a label. The name goes on the sign.
+      ctx.drawImage(sp.board, office.x + TILE, office.y + 2);
 
-    // A plant in each lower corner: a room with nothing in it reads as unbuilt.
-    ctx.drawImage(sp.plant, office.x + TILE, office.y + office.h - TILE * 2.2);
-    ctx.drawImage(sp.plant, office.x + office.w - TILE * 2, office.y + office.h - TILE * 2.2);
+      // A plant in each lower corner: a room with nothing in it reads as unbuilt.
+      ctx.drawImage(sp.plant, office.x + TILE, office.y + office.h - TILE * 2.2);
+      ctx.drawImage(sp.plant, office.x + office.w - TILE * 2, office.y + office.h - TILE * 2.2);
+    }
 
     for (const desk of office.desks) {
       ctx.drawImage(sp.desk, Math.round(desk.x), Math.round(desk.y));
@@ -324,6 +548,31 @@ export class VillageCanvasComponent implements AfterViewInit, OnDestroy {
 
     // The signpost stands in front of the office, below the wall.
     ctx.drawImage(sp.sign, office.x + office.w / 2 - 15, office.y + office.h - TILE);
+  }
+
+  /**
+   * A screen, lit by what is actually running behind it.
+   *
+   * The glow is the part that carries across the whole village: at a zoom
+   * where the sprite is six pixels wide you cannot read a state, but you can
+   * see which screens are alight. It breathes, slowly, because a still green
+   * rectangle reads as decoration.
+   */
+  private display(ctx: CanvasRenderingContext2D, sp: SpriteSet, s: ScreenSpot): void {
+    const p = this.previews()[s.key];
+    const state = p?.state ?? 'off';
+    const sprite = sp.screenFor(state);
+
+    if (state === 'running' || state === 'starting') {
+      const pulse = 0.18 + 0.09 * Math.sin(this.frame / 500);
+      ctx.fillStyle =
+        state === 'running' ? `rgba(78,201,138,${pulse})` : `rgba(215,222,232,${pulse})`;
+      ctx.beginPath();
+      ctx.ellipse(s.x + TILE / 2, s.y + TILE / 2, TILE * 0.85, TILE * 0.7, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    ctx.drawImage(sprite, Math.round(s.x), Math.round(s.y));
   }
 
   private character(ctx: CanvasRenderingContext2D, sp: SpriteSet, a: AgentSpot): void {
@@ -385,8 +634,9 @@ export class VillageCanvasComponent implements AfterViewInit, OnDestroy {
     if (!ctx) return;
     const { size = 12, color = '#e6eaf2', weight = '600', centre = true, plate } = opts;
 
-    const sx = Math.round((world.x - this.cam.x) * SCALE);
-    const sy = Math.round((world.y - this.cam.y) * SCALE);
+    const scale = this.scale();
+    const sx = Math.round((world.x - this.cam.x) * scale);
+    const sy = Math.round((world.y - this.cam.y) * scale);
 
     ctx.save();
     ctx.setTransform(1, 0, 0, 1, 0, 0);

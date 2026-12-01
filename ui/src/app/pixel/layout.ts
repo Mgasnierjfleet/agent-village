@@ -50,6 +50,25 @@ export interface DeskSpot {
   side: { x: number; y: number }[];
 }
 
+/**
+ * A screen you can look at the project on.
+ *
+ * There are two kinds and the difference is the whole point: the one standing
+ * in front of an office runs the REPOSITORY as it is on disk, and the one at a
+ * desk runs THAT WORKTREE — what this manager has built, which is the thing
+ * you actually want to compare.
+ */
+export interface ScreenSpot {
+  /** The preview key the daemon uses: a manager id, or `soc:<societyId>`. */
+  key: string;
+  kind: 'society' | 'desk';
+  managerId: string | null;
+  societyId: string | null;
+  label: string;
+  x: number;
+  y: number;
+}
+
 export interface Office {
   id: string;
   name: string;
@@ -67,6 +86,8 @@ export interface MapLayout {
   width: number;
   height: number;
   offices: Office[];
+  /** Every screen on the map, flat: hit-testing walks this once. */
+  screens: ScreenSpot[];
 }
 
 /** Stable pseudo-random from a string, so decoration never moves. */
@@ -105,6 +126,7 @@ export function officeTiles(podCount: number): { w: number; h: number } {
 
 export function layout(societies: Society[]): MapLayout {
   const offices: Office[] = [];
+  const screens: ScreenSpot[] = [];
 
   // Every office in a row shares that row's height, so the map stays a grid.
   const sized = societies.map((s) => ({ society: s, pods: worktreesOf(s), }));
@@ -142,6 +164,25 @@ export function layout(societies: Society[]): MapLayout {
           y: dy + px(2.4 + Math.floor(n / 2) * 1.6),
         }));
         desks.push({ key: wt.key, branch: wt.branch, x: dx, y: dy, side });
+
+        /*
+         * One screen per pod, on the free right-hand side of it — never over
+         * the desk or the four subagent seats, which are all on the left.
+         * A worktree can hold several managers; the first one owns the screen,
+         * because what the preview really runs is the DIRECTORY they share.
+         */
+        const owner = wt.managers[0] ?? null;
+        if (owner) {
+          screens.push({
+            key: owner.id,
+            kind: 'desk',
+            managerId: owner.id,
+            societyId: society.id,
+            label: wt.branch,
+            x: dx + px(4.4),
+            y: dy + px(2.1),
+          });
+        }
 
         wt.managers.forEach((m, mi) => {
           const isBlocked = Boolean(m.blocker);
@@ -194,6 +235,19 @@ export function layout(societies: Society[]): MapLayout {
         blocked,
       });
 
+      // The society's own screen stands at the front of the office, beside the
+      // signpost that names it: it runs the repository itself, which belongs
+      // to no worktree in particular.
+      screens.push({
+        key: `soc:${society.id}`,
+        kind: 'society',
+        managerId: null,
+        societyId: society.id,
+        label: society.name,
+        x: ox + px(dim.w) / 2 + px(1.4),
+        y: oy + px(rowH) - px(1.6),
+      });
+
       cursorX += dim.w + GAP;
       widest = Math.max(widest, cursorX);
     });
@@ -201,7 +255,27 @@ export function layout(societies: Society[]): MapLayout {
     cursorY += rowH + GAP;
   }
 
-  return { width: px(Math.max(widest, 1) + GAP), height: px(cursorY + GAP), offices };
+  return { width: px(Math.max(widest, 1) + GAP), height: px(cursorY + GAP), offices, screens };
+}
+
+/**
+ * Which screen is under a world point.
+ *
+ * Checked BEFORE agents and offices by the canvas: a screen standing in a room
+ * is on top of the floor, and clicking the glass has to mean the screen rather
+ * than the society behind it.
+ */
+export function screenAt(
+  map: MapLayout,
+  point: { x: number; y: number },
+  size = TILE,
+): ScreenSpot | null {
+  for (const s of map.screens) {
+    if (point.x >= s.x && point.x <= s.x + size && point.y >= s.y && point.y <= s.y + size) {
+      return s;
+    }
+  }
+  return null;
 }
 
 /**

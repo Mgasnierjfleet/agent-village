@@ -90,6 +90,7 @@ export function buildWorld({
 				// The templates this society hires with, so the hire form offers a
 				// short list rather than the whole library.
 				agents: db.societyAgents(s.id),
+				skills: db.societySkills(s.id),
 				managers,
 			});
 		}
