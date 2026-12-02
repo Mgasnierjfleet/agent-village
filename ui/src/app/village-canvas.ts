@@ -86,8 +86,7 @@ const WHEEL_STEP = 1.0015;
       <div class="vm-tip" [style.left.px]="tip().x" [style.top.px]="tip().y">
         <b>{{ h.name }}</b>
         <span>{{ h.state }}</span>
-        @if (h.role === 'sub') { <span class="vm-tip-dim">sous-agent</span> }
-        @else if (h.role === 'dev') { <span class="vm-tip-dim">dev — clic pour son terminal</span> }
+        @if (h.role === 'dev') { <span class="vm-tip-dim">dev — clic pour son terminal</span> }
         @else { <span class="vm-tip-dim">manager — son équipe est reliée</span> }
       </div>
     }
@@ -281,7 +280,6 @@ export class VillageCanvasComponent implements AfterViewInit, OnDestroy {
     const hit = agentAt(this.map(), world);
 
     if (hit) {
-      // A subagent has no terminal of its own; clicking one opens its member's.
       const manager = this.societies()
         .flatMap((s) => s.managers)
         .find((m) => m.id === hit.managerId);
@@ -401,9 +399,6 @@ export class VillageCanvasComponent implements AfterViewInit, OnDestroy {
     for (const d of map.districts) {
       for (const desk of d.desks) {
         ctx.drawImage(sp.desk, Math.round(desk.x), Math.round(desk.y));
-        for (const seat of desk.side) {
-          ctx.drawImage(sp.deskSmall, Math.round(seat.x), Math.round(seat.y));
-        }
       }
       for (const a of d.agents) this.character(ctx, sp, a);
       ctx.drawImage(sp.sign, d.plaza.x + d.plaza.w / 2 - 15, d.plaza.y + d.plaza.h - TILE * 1.4);
@@ -582,9 +577,6 @@ export class VillageCanvasComponent implements AfterViewInit, OnDestroy {
 
     for (const desk of office.desks) {
       ctx.drawImage(sp.desk, Math.round(desk.x), Math.round(desk.y));
-      for (const seat of desk.side) {
-        ctx.drawImage(sp.deskSmall, Math.round(seat.x), Math.round(seat.y));
-      }
     }
 
     for (const a of office.agents) {
@@ -622,7 +614,7 @@ export class VillageCanvasComponent implements AfterViewInit, OnDestroy {
   /** Dashed lines from a hovered member to the rest of its mission. */
   private team(ctx: CanvasRenderingContext2D): void {
     const h = this.hovered();
-    if (!h || h.role === 'sub') return;
+    if (!h) return;
     const team = teamOf(this.map(), h.missionId);
     if (team.length < 2) return;
     const centre = (a: AgentSpot) => ({ x: a.x + TILE * 0.75, y: a.y + TILE * 0.75 });

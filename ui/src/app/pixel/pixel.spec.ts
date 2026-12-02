@@ -285,11 +285,10 @@ describe('la disposition du village', () => {
     expect(map.districts[0].plaza.h).toBeGreaterThan(0);
   });
 
-  it('place les sous-agents autour de leur membre', () => {
+  it('ne place ni bureau ni personnage pour les sous-agents', () => {
     const map = layout([society('s', [project('front')], [dev('d1', 'front', 'mi', [subagent('s1'), subagent('s2')])])]);
-    const agents = map.offices[0].agents;
-    expect(agents.length).toBe(3);
-    expect(agents.filter((a) => !a.big).every((a) => a.managerId === 'd1' && a.role === 'sub')).toBe(true);
+    expect(map.offices[0].agents.length).toBe(1);
+    expect(map.offices[0].agents[0].managerId).toBe('d1');
   });
 
   it('nomme un dev par son projet', () => {

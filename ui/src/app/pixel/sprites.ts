@@ -309,26 +309,6 @@ const DESK = [
   '.k.....................k..',
 ];
 
-/** A small side desk for a subagent. */
-const DESK_S = [
-  '................',
-  '....kkkkkkkk....',
-  '....kllllllk....',
-  '....klWaaWlk....',
-  '....kllllllk....',
-  '.....kkllkk.....',
-  'kkkkkkkkkkkkkkk.',
-  'kBBBBBBBBBBBBBk.',
-  'kBbbbbbbbbbbbBk.',
-  'kkkkkkkkkkkkkkk.',
-  '.k...........k..',
-  '................',
-  '................',
-  '................',
-  '................',
-  '................',
-];
-
 const PLANT = [
   '................',
   '......hhh.......',
@@ -577,7 +557,6 @@ export interface SpriteSet {
   wallSide: Sprite;
   window: Sprite;
   desk: Sprite;
-  deskSmall: Sprite;
   plant: Sprite;
   board: Sprite;
   sign: Sprite;
@@ -620,7 +599,6 @@ export function buildSprites(): SpriteSet {
     wallSide: bake(WALL_SIDE),
     window: bake(WINDOW),
     desk: bake(DESK),
-    deskSmall: bake(DESK_S),
     plant: bake(PLANT),
     board: bake(BOARD),
     sign: bake(SIGN),

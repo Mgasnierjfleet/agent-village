@@ -15,7 +15,7 @@
  * life of an agent.
  */
 import { TILE } from './sprites';
-import type { Manager, Project, Society, Subagent } from '../protocol';
+import type { Manager, Project, Society } from '../protocol';
 
 /** Interior geometry, in tiles. */
 export const WALL = 1;
@@ -43,11 +43,11 @@ export const OFFICES_PER_ROW = DISTRICTS_PER_ROW;
 
 export interface AgentSpot {
   id: string;
-  /** The member this belongs to; subagents open their member's terminal. */
+  /** The member at this spot: clicking it opens that member's terminal. */
   managerId: string;
   /** The mission: hovering one member draws its whole team. */
   missionId: string | null;
-  role: 'manager' | 'dev' | 'sub';
+  role: 'manager' | 'dev';
   name: string;
   state: string;
   color: string;
@@ -63,8 +63,6 @@ export interface DeskSpot {
   branch: string;
   x: number;
   y: number;
-  /** Small desks for the subagents working under this member. */
-  side: { x: number; y: number }[];
 }
 
 /**
@@ -173,9 +171,10 @@ export function officeTiles(podCount: number): { w: number; h: number } {
 }
 
 /**
- * One desk and everyone at it: the member standing at the desk, its subagents
- * at the small desks beside, and — for a member working in a worktree — a
- * screen on the free right-hand side.
+ * One desk: the member standing at it and, for a member working in a
+ * worktree, a screen on the free right-hand side. Subagents get no desk of
+ * their own: members work as sessions, and a subagent's blocker still marks
+ * its member's desk.
  */
 function pod(
   m: Manager,
@@ -184,11 +183,7 @@ function pod(
   societyId: string,
   withScreen: boolean,
 ): { desk: DeskSpot; agents: AgentSpot[]; screen: ScreenSpot | null; blocked: boolean } {
-  const side = [0, 1, 2, 3].map((n) => ({
-    x: dx + px(0.3 + (n % 2) * 1.8),
-    y: dy + px(2.4 + Math.floor(n / 2) * 1.6),
-  }));
-  const desk: DeskSpot = { key: m.id, branch: m.branch ?? 'sans branche', x: dx, y: dy, side };
+  const desk: DeskSpot = { key: m.id, branch: m.branch ?? 'sans branche', x: dx, y: dy };
   let blocked = Boolean(m.blocker);
   const agents: AgentSpot[] = [
     {
@@ -207,26 +202,7 @@ function pod(
     },
   ];
 
-  m.subagents.forEach((a: Subagent, ai) => {
-    blocked ||= Boolean(a.blocker);
-    const seat = side[ai % side.length];
-    // Past four subagents they stack slightly rather than leave the pod.
-    const overflow = Math.floor(ai / side.length);
-    agents.push({
-      id: `a:${m.id}:${a.id}`,
-      managerId: m.id,
-      missionId: m.missionId ?? null,
-      role: 'sub',
-      name: a.name,
-      state: a.state,
-      color: a.color,
-      blocked: Boolean(a.blocker),
-      big: false,
-      driveable: false,
-      x: seat.x + overflow * px(0.35),
-      y: seat.y - px(0.3) + overflow * px(0.2),
-    });
-  });
+  for (const a of m.subagents) blocked ||= Boolean(a.blocker);
 
   const screen: ScreenSpot | null = withScreen
     ? {
