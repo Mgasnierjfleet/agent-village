@@ -24,16 +24,23 @@ const VIEW = { width: 400, height: 300 };
 const WORLD = { width: 1000, height: 800 };
 
 describe('la caméra', () => {
-  it('ne sort jamais du monde', () => {
-    expect(clamp({ x: -50, y: -50 }, VIEW, WORLD)).toEqual({ x: 0, y: 0 });
-    expect(clamp({ x: 9999, y: 9999 }, VIEW, WORLD)).toEqual({ x: 600, y: 500 });
+  it('garde le centre de l’écran au-dessus du monde', () => {
+    expect(clamp({ x: -9999, y: -9999 }, VIEW, WORLD)).toEqual({ x: -200, y: -150 });
+    expect(clamp({ x: 9999, y: 9999 }, VIEW, WORLD)).toEqual({ x: 800, y: 650 });
   });
 
-  it('centre quand le monde est plus petit que la fenêtre', () => {
-    // Otherwise a one-society village sits in a corner with empty space beside
-    // it, which reads as a bug rather than as a small village.
+  it('laisse bouger sur un axe même quand le monde tient dans la fenêtre', () => {
+    // The strict clamp froze this axis: no sideways drag until zoomed right in.
     const small = { width: 200, height: 100 };
-    expect(clamp({ x: 0, y: 0 }, VIEW, small)).toEqual({ x: -100, y: -100 });
+    const a = clamp({ x: -150, y: -120 }, VIEW, small);
+    const b = clamp({ x: 0, y: 0 }, VIEW, small);
+    expect(a).toEqual({ x: -150, y: -120 });
+    expect(b).toEqual({ x: 0, y: -50 });
+  });
+
+  it('centre le monde au cadrage', () => {
+    const small = { width: 200, height: 100 };
+    expect(centreOn({ x: 100, y: 50 }, VIEW, small)).toEqual({ x: -100, y: -100 });
   });
 
   it('centre sur un point', () => {
@@ -77,8 +84,7 @@ describe('le zoom', () => {
   it('ne laisse pas le zoom arrière sortir du monde', () => {
     const world = { width: 900, height: 700 };
     const out = zoomTo({ x: 0, y: 0 }, 3, 0.5, { x: 0, y: 0 }, SCREEN, world);
-    // Zoomed out past the world's size, the camera centres it rather than
-    // leaving the village pinned in a corner.
+    // Zoomed out past the world's size, the village still stays on screen.
     expect(out.cam).toEqual(clamp(out.cam, viewAt(SCREEN, out.scale), world));
   });
 

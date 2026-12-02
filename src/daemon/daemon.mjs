@@ -347,7 +347,10 @@ async function handleMessage(msg, { db, root, ptys, pool, reaper, previews, port
 		if (msg?.managerId) {
 			const m = db.manager(msg.managerId);
 			if (!m) return { ok: false, error: 'manager inconnu' };
-			return { ok: true, id: m.id, dir: m.worktreePath, label: m.branch ?? m.mission ?? m.id };
+			// The repository too: its git-ignored local config is copied into the
+			// worktree before a preview starts.
+			const repoPath = m.projectId ? projectOf(m.projectId)?.repoPath ?? null : null;
+			return { ok: true, id: m.id, dir: m.worktreePath, repoPath, label: m.branch ?? m.mission ?? m.id };
 		}
 		if (msg?.projectId) {
 			const p = projectOf(msg.projectId);
