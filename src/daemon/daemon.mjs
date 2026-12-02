@@ -8,18 +8,32 @@ import { execFileSync } from 'node:child_process';
 import { openDb, HOME } from '../store/db.mjs';
 import { createServer, buildStamp } from './http.mjs';
 import { buildWorld, worldFingerprint } from '../model/world.mjs';
-import { addSociety, removeSociety } from '../model/societies.mjs';
-import { resolveShortRoot, checkPathBudget } from '../git/roots.mjs';
 import {
-	createReaper,
-	removeWorktree,
-	summarise,
-	changedFiles,
-	fileDiff,
-	projectTree,
-} from '../git/worktree.mjs';
+	addProject,
+	removeProject,
+	moveProject,
+	createSociety,
+	renameSociety,
+	removeSociety,
+} from '../model/societies.mjs';
+import {
+	hireManager,
+	hireDev,
+	dismissMember,
+	memberChanges,
+	memberTree,
+	memberFileDiff,
+	memberSummary,
+	roleArgs,
+	resolveProject,
+	missionProjectsDetailed,
+	pasteInto,
+} from '../model/missions.mjs';
+import { createRelay } from '../model/relay.mjs';
+import { resolveShortRoot, checkPathBudget } from '../git/roots.mjs';
+import { createReaper, removeWorktree } from '../git/worktree.mjs';
 import { createPtyPool } from '../claude/pty.mjs';
-import { createPool, hire, stopManager, dismissManager, wakeManager } from '../model/hiring.mjs';
+import { createPool, stopManager, wakeManager } from '../model/hiring.mjs';
 import { createPreviews } from '../model/preview.mjs';
 import { findEditor, openFolder } from '../model/open.mjs';
 import { pickFolder } from '../model/pick.mjs';
@@ -128,6 +142,17 @@ export async function start({ port = DEFAULT_PORT, sinceMs } = {}) {
 	reaper.sweep();
 	const pool = createPool({ root, log: (m) => process.stdout.write(`${m}\n`) });
 
+	/*
+	 * Devs report to their manager (rfc-societes-multi-projets §3.3). Delivery
+	 * also checks the terminal itself: a permission prompt seen on the PTY is
+	 * the one moment typed text would do harm.
+	 */
+	const relay = createRelay({
+		deliver: (managerId, text) => pasteInto(ptys, managerId, text),
+		canDeliver: (managerId) => ptys.has(managerId) && !ptys.isBlocked(managerId),
+		log: (m) => process.stdout.write(`${m}\n`),
+	});
+
 	const livePtys = () => new Set(ptys.ids());
 	let world = buildWorld({ db, sinceMs, ptyBlocks, livePtys: livePtys() });
 	let fingerprint = worldFingerprint(world);
@@ -150,7 +175,8 @@ export async function start({ port = DEFAULT_PORT, sinceMs } = {}) {
 		getBacklog: () => backlog(world),
 		onMessage: (msg) =>
 			handleMessage(msg, {
-				db, root, ptys, pool, reaper, previews,
+				db, root, ptys, pool, reaper, previews, port, relay,
+				getWorld: () => world,
 				onStopRequest: () => shutdown().finally(() => process.exit(0)),
 			}),
 	});
@@ -184,6 +210,7 @@ export async function start({ port = DEFAULT_PORT, sinceMs } = {}) {
 				http.broadcast('world', next);
 			}
 			fireAlerts(next, alerted, http);
+			relay.observe(next);
 		} catch (e) {
 			// A tick must never kill the daemon: the village degrades, it does
 			// not disappear.
@@ -197,11 +224,11 @@ export async function start({ port = DEFAULT_PORT, sinceMs } = {}) {
 	// the pool is in-memory, and without this every restart silently paid for
 	// another full dependency install.
 	void pool
-		.adopt(db.societies(), {
+		.adopt(db.projects(), {
 			managers: db.managers(),
-			onSurplus: async (society, spare) => {
+			onSurplus: async (project, spare) => {
 				const removed = await removeWorktree({
-					repoPath: society.repoPath,
+					repoPath: project.repoPath,
 					worktreePath: spare.worktreePath,
 					force: true,
 					root,
@@ -209,8 +236,15 @@ export async function start({ port = DEFAULT_PORT, sinceMs } = {}) {
 				if (removed.queuedForDeletion) reaper.enqueue(removed.queuedForDeletion);
 			},
 		})
-		.then(() => pool.replenish(db.societies()))
-		.catch(() => pool.replenish(db.societies()));
+		.then(() => pool.replenish(db.projects()))
+		.catch(() => pool.replenish(db.projects()));
+
+	if (db.migration?.migrated) {
+		process.stdout.write(
+			`base migrée : ${db.migration.projects} projet(s) rangé(s) dans une société par défaut, ` +
+				`${db.migration.missions} manager(s) conservé(s)\n`,
+		);
+	}
 
 	// The transcript failure is silent, so say something while it is still
 	// cheap to act on.
@@ -247,7 +281,7 @@ export async function start({ port = DEFAULT_PORT, sinceMs } = {}) {
 	}
 
 	return {
-		url, port, db, http, root, ptys, pool, reaper, previews, shutdown,
+		url, port, db, http, root, ptys, pool, reaper, previews, relay, shutdown,
 		getWorld: () => world,
 		ptyBlocks,
 	};
@@ -294,8 +328,10 @@ function fireAlerts(world, alerted, http) {
 	for (const h of [...alerted.keys()]) if (!live.has(h)) alerted.delete(h);
 }
 
-async function handleMessage(msg, { db, root, ptys, pool, reaper, previews, onStopRequest }) {
-	const societyOf = (id) => db.societies().find((s) => s.id === id) ?? null;
+async function handleMessage(msg, { db, root, ptys, pool, reaper, previews, port, relay, getWorld, onStopRequest }) {
+	const societyOf = (id) => db.society(id);
+	const projectOf = (id) => db.project(id);
+	const log = (m) => process.stdout.write(`${m}\n`);
 
 	/**
 	 * Which directory a message is about, and what to call it.
@@ -309,27 +345,53 @@ async function handleMessage(msg, { db, root, ptys, pool, reaper, previews, onSt
 	 */
 	const targetOf = () => {
 		if (msg?.managerId) {
-			const m = db.managers().find((x) => x.id === msg.managerId);
+			const m = db.manager(msg.managerId);
 			if (!m) return { ok: false, error: 'manager inconnu' };
 			return { ok: true, id: m.id, dir: m.worktreePath, label: m.branch ?? m.mission ?? m.id };
 		}
-		if (msg?.societyId) {
-			const s = societyOf(msg.societyId);
-			if (!s) return { ok: false, error: 'société inconnue' };
-			// Prefixed so a society and a manager can never collide on one key.
-			return { ok: true, id: `soc:${s.id}`, dir: s.repoPath, label: s.name };
+		if (msg?.projectId) {
+			const p = projectOf(msg.projectId);
+			if (!p) return { ok: false, error: 'projet inconnu' };
+			// Prefixed so a project and a member can never collide on one key.
+			return { ok: true, id: `proj:${p.id}`, dir: p.repoPath, label: p.name };
 		}
 		return { ok: false, error: 'aucune cible' };
 	};
 
-	/** Manager + the base its work is measured against, or a readable refusal. */
+	/** A member, or a readable refusal. */
 	const worktreeOf = (managerId) => {
-		const m = db.managers().find((x) => x.id === managerId);
+		const m = db.manager(managerId);
 		if (!m) return { ok: false, error: 'manager inconnu' };
-		const soc = societyOf(m.societyId);
-		if (!soc) return { ok: false, error: 'société inconnue' };
-		return { ok: true, m, base: soc.defaultBranch };
+		return { ok: true, m };
 	};
+
+	/** The mission an MCP call is about — fixed by the server's environment. */
+	const missionOf = () => {
+		const mission = msg?.missionId ? db.mission(msg.missionId) : null;
+		return mission ? { ok: true, mission } : { ok: false, error: 'mission inconnue' };
+	};
+
+	/** Stop what holds files in a member's directory before it goes. */
+	const release = (id) => {
+		previews.stop(id);
+		ptys.kill(shellId(id));
+	};
+
+	/** A member's role options, given again on every resume. */
+	const wakeArgs = (managerId) => {
+		const m = db.manager(managerId);
+		return m ? roleArgs(db, m, { port }) : [];
+	};
+
+	/** A repository to discover templates in: a project's, by id. */
+	const repoOf = (m) => projectOf(m?.projectId)?.repoPath ?? null;
+
+	/** The live, transcript-derived view of a society — states, last answers. */
+	const getWorldSociety = (id) => getWorld?.()?.societies.find((s) => s.id === id) ?? null;
+
+	/** The dev of a project in a mission, if one is hired. */
+	const devOf = (missionId, projectId) =>
+		db.membersOf(missionId).find((m) => m.role === 'dev' && m.projectId === projectId) ?? null;
 	try {
 		switch (msg?.type) {
 			case 'ping':
@@ -343,18 +405,41 @@ async function handleMessage(msg, { db, root, ptys, pool, reaper, previews, onSt
 				}, 50).unref();
 				return { ok: true, stopping: true };
 			case 'society:list':
-				return { ok: true, societies: db.societies() };
-			case 'society:add': {
-				const r = await addSociety(db, msg.target, { root });
-				// Start warming a workspace straight away, so the first hire in a
-				// freshly added society is instant rather than 37 seconds.
-				if (r.ok) pool?.replenish([societyOf(r.id)].filter(Boolean));
-				return r;
-			}
-			case 'society:pick':
-				return pickFolder();
+				return { ok: true, societies: db.societies(), projects: db.projects() };
+			case 'society:create':
+				return createSociety(db, msg.name);
+			case 'society:rename':
+				return renameSociety(db, msg.id, msg.name);
 			case 'society:remove':
 				return removeSociety(db, msg.id);
+			case 'society:pick':
+			case 'project:pick':
+				return pickFolder();
+
+			case 'project:add':
+			// Kept for pages still on the previous bundle: adding "a society" by
+			// path is adding a project to the default one.
+			case 'society:add': {
+				const r = await addProject(db, msg.target, { root, societyId: msg.societyId });
+				// Start warming a workspace straight away, so the first hire on a
+				// freshly added project is instant rather than 37 seconds.
+				if (r.ok) pool?.replenish([projectOf(r.id)].filter(Boolean));
+				return r;
+			}
+			case 'project:remove':
+				return removeProject(db, msg.id);
+			case 'project:move':
+				return moveProject(db, msg.id, msg.societyId);
+			case 'project:setAgents': {
+				if (!projectOf(msg.projectId)) return { ok: false, error: 'projet inconnu' };
+				db.setProjectAgents(msg.projectId, msg.names ?? []);
+				return { ok: true, names: db.projectAgents(msg.projectId) };
+			}
+			case 'project:setSkills': {
+				if (!projectOf(msg.projectId)) return { ok: false, error: 'projet inconnu' };
+				db.setProjectSkills(msg.projectId, msg.names ?? []);
+				return { ok: true, names: db.projectSkills(msg.projectId) };
+			}
 			case 'society:setAgents': {
 				if (!societyOf(msg.societyId)) return { ok: false, error: 'société inconnue' };
 				db.setSocietyAgents(msg.societyId, msg.names ?? []);
@@ -367,17 +452,112 @@ async function handleMessage(msg, { db, root, ptys, pool, reaper, previews, onSt
 			}
 
 			case 'manager:hire':
-				return await hire({
+				return await hireManager({
 					db,
 					pool,
 					ptys,
 					society: societyOf(msg.societyId),
+					projectIds: msg.projectIds,
 					mission: msg.mission,
 					agents: msg.agents,
 					skills: msg.skills,
 					root,
-					log: (m) => process.stdout.write(`${m}\n`),
+					port,
+					log,
 				});
+
+			// ------------------------------------------ devs, from the page
+			case 'dev:hire':
+				return await hireDev({
+					db,
+					pool,
+					ptys,
+					missionId: msg.missionId,
+					projectId: msg.projectId,
+					task: msg.task,
+					root,
+					port,
+					log,
+				});
+
+			// ------------------------- the manager's MCP tools (src/mcp)
+			case 'mission:projects': {
+				const mo = missionOf();
+				if (!mo.ok) return mo;
+				const inMission = new Map(missionProjectsDetailed(db, mo.mission).map((p) => [p.id, p]));
+				const lines = db.projectsOf(mo.mission.societyId).map((p) => {
+					const mp = inMission.get(p.id);
+					const dev = devOf(mo.mission.id, p.id);
+					return mp
+						? `- ${mp.folder}/ — ${p.name} (dans la mission${dev ? ', dev embauché' : ', pas encore de dev'})`
+						: `- ${p.name} — hors mission (hire_dev l’y fait entrer)`;
+				});
+				return { ok: true, text: `Projets de la société :\n${lines.join('\n')}` };
+			}
+			case 'mission:hireDev': {
+				const mo = missionOf();
+				if (!mo.ok) return mo;
+				const project = resolveProject(db, mo.mission, msg.project);
+				if (!project) return { ok: false, error: `projet introuvable : ${msg.project} (voir list_projects)` };
+				const r = await hireDev({
+					db, pool, ptys, missionId: mo.mission.id, projectId: project.id,
+					task: msg.task, root, port, log,
+				});
+				if (!r.ok) return r;
+				return {
+					ok: true,
+					text:
+						`Dev de « ${project.name} » embauché dans ${r.folder}/` +
+						(r.preparing ? ' (workspace en préparation, il démarrera ensuite).' : '.') +
+						' Tu seras prévenu quand il aura fini ou s’il est bloqué.',
+				};
+			}
+			case 'mission:messageDev': {
+				const mo = missionOf();
+				if (!mo.ok) return mo;
+				const project = resolveProject(db, mo.mission, msg.project);
+				if (!project) return { ok: false, error: `projet introuvable : ${msg.project}` };
+				const dev = devOf(mo.mission.id, project.id);
+				if (!dev) return { ok: false, error: `aucun dev sur « ${project.name} » — embauche-le avec hire_dev` };
+				const text = String(msg.text ?? '').trim();
+				if (!text) return { ok: false, error: 'message vide' };
+				if (!pasteInto(ptys, dev.id, `[manager] ${text}`)) {
+					return { ok: false, error: `la session du dev « ${project.name} » ne tourne pas (arrêtée ou en préparation)` };
+				}
+				return { ok: true, text: `Message envoyé au dev de « ${project.name} ».` };
+			}
+			case 'mission:devs': {
+				const mo = missionOf();
+				if (!mo.ok) return mo;
+				// The database is the list — a dev hired a second ago is not in the
+				// world yet; the world only adds what transcripts say about it.
+				const live = new Map(
+					(getWorldSociety(mo.mission.societyId)?.managers ?? []).map((m) => [m.id, m]),
+				);
+				const folders = new Map(db.missionProjects(mo.mission.id).map((mp) => [mp.projectId, mp.folder]));
+				const devs = db
+					.membersOf(mo.mission.id)
+					.filter((m) => m.role === 'dev')
+					.map((m) => live.get(m.id) ?? { ...m, folder: folders.get(m.projectId) ?? null });
+				if (!devs.length) return { ok: true, text: 'Aucun dev embauché dans cette mission.' };
+				const label = (m) =>
+					m.state === 'blocked'
+						? `bloqué (${m.blocker?.label ?? '?'})`
+						: m.turnEnded
+							? 'tour terminé'
+							: m.state;
+				return {
+					ok: true,
+					text: devs
+						.map(
+							(m) =>
+								`- ${m.folder ?? m.projectName}/ : ${label(m)}` +
+								(m.action ? ` · ${m.action}` : '') +
+								(m.lastText ? `\n  dernière réponse : ${m.lastText.slice(0, 300)}` : ''),
+						)
+						.join('\n'),
+				};
+			}
 
 			/*
 			 * A manager's own subagents, changed while it is already at work.
@@ -452,7 +632,7 @@ async function handleMessage(msg, { db, root, ptys, pool, reaper, previews, onSt
 				// fresh read of `.claude/agents`.
 				const stopped = stopManager({ db, ptys, managerId: msg.managerId });
 				if (!stopped.ok) return stopped;
-				return await wakeManager({ db, ptys, managerId: msg.managerId });
+				return await wakeManager({ db, ptys, managerId: msg.managerId, extra: wakeArgs(msg.managerId) });
 			}
 
 			// ------------------------------------------------ subagent templates
@@ -469,14 +649,14 @@ async function handleMessage(msg, { db, root, ptys, pool, reaper, previews, onSt
 			case 'agent:discover': {
 				// What a repository already carries, so good agents can be adopted
 				// rather than retyped.
-				const soc = societyOf(msg.societyId);
-				if (!soc) return { ok: false, error: 'société inconnue' };
-				return { ok: true, agents: discoverIn(soc.repoPath) };
+				const repo = repoOf(msg);
+				if (!repo) return { ok: false, error: 'projet inconnu' };
+				return { ok: true, agents: discoverIn(repo) };
 			}
 			case 'agent:import': {
-				const soc = societyOf(msg.societyId);
-				if (!soc) return { ok: false, error: 'société inconnue' };
-				return importFrom(soc.repoPath, msg.names);
+				const repo = repoOf(msg);
+				if (!repo) return { ok: false, error: 'projet inconnu' };
+				return importFrom(repo, msg.names);
 			}
 
 			// ---------------------------------------------------------- skills
@@ -494,15 +674,15 @@ async function handleMessage(msg, { db, root, ptys, pool, reaper, previews, onSt
 				// The user's own skills: the daemon knows where they live, the page
 				// only says "mine" — it never names a path.
 				if (msg.source === 'user') return { ok: true, skills: discoverUserSkills() };
-				const soc = societyOf(msg.societyId);
-				if (!soc) return { ok: false, error: 'société inconnue' };
-				return { ok: true, skills: discoverSkillsIn(soc.repoPath) };
+				const repo = repoOf(msg);
+				if (!repo) return { ok: false, error: 'projet inconnu' };
+				return { ok: true, skills: discoverSkillsIn(repo) };
 			}
 			case 'skill:import': {
 				if (msg.source === 'user') return importUserSkills(msg.names);
-				const soc = societyOf(msg.societyId);
-				if (!soc) return { ok: false, error: 'société inconnue' };
-				return importSkillsFrom(soc.repoPath, msg.names);
+				const repo = repoOf(msg);
+				if (!repo) return { ok: false, error: 'projet inconnu' };
+				return importSkillsFrom(repo, msg.names);
 			}
 			// --------------------------------------------------------- aperçu
 			case 'preview:start': {
@@ -546,7 +726,7 @@ async function handleMessage(msg, { db, root, ptys, pool, reaper, previews, onSt
 			 * that ends with "now run this" had nowhere in the app to be obeyed.
 			 */
 			case 'shell:open': {
-				const m = db.managers().find((x) => x.id === msg.managerId);
+				const m = db.manager(msg.managerId);
 				if (!m) return { ok: false, error: 'manager inconnu' };
 				if (!fs.existsSync(m.worktreePath)) {
 					return { ok: false, error: 'workspace disparu' };
@@ -570,45 +750,30 @@ async function handleMessage(msg, { db, root, ptys, pool, reaper, previews, onSt
 			case 'manager:stop':
 				return stopManager({ db, ptys, managerId: msg.managerId });
 			case 'manager:wake':
-				return await wakeManager({ db, ptys, managerId: msg.managerId });
+				return await wakeManager({ db, ptys, managerId: msg.managerId, extra: wakeArgs(msg.managerId) });
+			/*
+			 * What a member changed. A dev answers for its project; a coordinating
+			 * manager for the whole mission, every path prefixed by its folder.
+			 */
 			case 'manager:summary': {
-				// End of mission: what did this manager actually change?
-				const m = db.managers().find((x) => x.id === msg.managerId);
-				if (!m) return { ok: false, error: 'manager inconnu' };
-				const soc = societyOf(m.societyId);
-				if (!soc) return { ok: false, error: 'société inconnue' };
-				return {
-					ok: true,
-					branch: m.branch,
-					...(await summarise({ worktreePath: m.worktreePath, base: soc.defaultBranch })),
-				};
+				const ctx = worktreeOf(msg.managerId);
+				if (!ctx.ok) return ctx;
+				return { ...(await memberSummary(db, ctx.m)), branch: ctx.m.branch };
 			}
 			case 'manager:tree': {
-				// The whole project, with what this manager touched marked.
 				const ctx = worktreeOf(msg.managerId);
 				if (!ctx.ok) return ctx;
-				return {
-					...(await projectTree({ worktreePath: ctx.m.worktreePath, base: ctx.base })),
-					branch: ctx.m.branch,
-				};
+				return { ...(await memberTree(db, ctx.m)), branch: ctx.m.branch };
 			}
 			case 'manager:changes': {
-				// Every file this manager touched, for the diff explorer's tree.
 				const ctx = worktreeOf(msg.managerId);
 				if (!ctx.ok) return ctx;
-				return {
-					...(await changedFiles({ worktreePath: ctx.m.worktreePath, base: ctx.base })),
-					branch: ctx.m.branch,
-				};
+				return { ...(await memberChanges(db, ctx.m)), branch: ctx.m.branch };
 			}
 			case 'manager:fileDiff': {
 				const ctx = worktreeOf(msg.managerId);
 				if (!ctx.ok) return ctx;
-				return await fileDiff({
-					worktreePath: ctx.m.worktreePath,
-					base: ctx.base,
-					rel: msg.path,
-				});
+				return await memberFileDiff(db, ctx.m, msg.path);
 			}
 
 			case 'manager:dismiss':
@@ -620,16 +785,21 @@ async function handleMessage(msg, { db, root, ptys, pool, reaper, previews, onSt
 				 * mystery permission error long after anyone connected the two.
 				 * A shell sitting in that directory holds it just as firmly.
 				 */
-				previews.stop(msg.managerId);
-				ptys.kill(shellId(msg.managerId));
-				return await dismissManager({
-					db,
-					ptys,
-					reaper,
-					managerId: msg.managerId,
-					force: Boolean(msg.force),
-					root,
-				});
+				{
+					const r = await dismissMember({
+						db,
+						ptys,
+						reaper,
+						managerId: msg.managerId,
+						// Off unless asked: the devs keep working by default (§3.4).
+						withDevs: Boolean(msg.withDevs),
+						force: Boolean(msg.force),
+						root,
+						onLeave: release,
+					});
+					if (r.ok) for (const id of r.removed) relay?.forget(id);
+					return r;
+				}
 
 			case 'pty:input':
 				return { ok: ptys.write(msg.managerId, msg.data) };

@@ -11,7 +11,7 @@
  * scripts must not look like a single text file you can rewrite freely.
  */
 import { ChangeDetectionStrategy, Component, OnInit, computed, inject, signal } from '@angular/core';
-import type { Reply, SkillTemplate, SkillListReply, Society } from './protocol';
+import type { Reply, SkillTemplate, SkillListReply, Project } from './protocol';
 import { VillageService } from './village.service';
 
 const EMPTY: SkillTemplate = { name: '', description: '', allowedTools: '', body: '' };
@@ -51,12 +51,12 @@ const EMPTY: SkillTemplate = { name: '', description: '', allowedTools: '', body
         <button type="button" class="ag-imp-soc" title="~/.claude/skills" (click)="discoverUser()">
           Mes skills (~/.claude/skills)
         </button>
-        <h3>Importer depuis une société</h3>
-        @if (!societies().length) {
-          <p class="ag-note">Ajoute d’abord une société.</p>
+        <h3>Importer depuis un projet</h3>
+        @if (!projects().length) {
+          <p class="ag-note">Ajoute d’abord un projet.</p>
         }
-        @for (s of societies(); track s.id) {
-          <button type="button" class="ag-imp-soc" (click)="discover(s)">{{ s.name }}</button>
+        @for (p of projects(); track p.id) {
+          <button type="button" class="ag-imp-soc" [title]="p.repoPath" (click)="discover(p)">{{ p.name }}</button>
         }
         @if (discovered().length) {
           <p class="ag-note">{{ discoveredFrom() }} — {{ discovered().length }} trouvé(s) :</p>
@@ -154,9 +154,12 @@ export class SkillsViewComponent implements OnInit {
   readonly discovered = signal<SkillTemplate[]>([]);
   readonly discoveredFrom = signal('');
   readonly picked = signal<Set<string>>(new Set());
-  private discoveredSociety = '';
+  private discoveredProject = '';
 
-  readonly societies = computed<Society[]>(() => this.village.world().societies);
+  /** Every project of every society: templates are read from a repository. */
+  readonly projects = computed<Project[]>(() =>
+    this.village.world().societies.flatMap((s) => s.projects ?? []),
+  );
   readonly bundled = computed(() => this.editing()?.files ?? []);
 
   ngOnInit(): void {
@@ -228,7 +231,7 @@ export class SkillsViewComponent implements OnInit {
 
   /** The user's own skills, the ones every Claude Code session already has. */
   async discoverUser(): Promise<void> {
-    this.discoveredSociety = '';
+    this.discoveredProject = '';
     this.discoveredFrom.set('Mes skills');
     this.picked.set(new Set());
     const r = await this.village.send<SkillListReply>({ type: 'skill:discover', source: 'user' });
@@ -237,13 +240,13 @@ export class SkillsViewComponent implements OnInit {
     else if (!r.skills?.length) this.say('aucun skill dans ~/.claude/skills', '');
   }
 
-  async discover(society: Society): Promise<void> {
-    this.discoveredSociety = society.id;
-    this.discoveredFrom.set(society.name);
+  async discover(project: Project): Promise<void> {
+    this.discoveredProject = project.id;
+    this.discoveredFrom.set(project.name);
     this.picked.set(new Set());
     const r = await this.village.send<SkillListReply>({
       type: 'skill:discover',
-      societyId: society.id,
+      projectId: project.id,
     });
     this.discovered.set(r.ok ? (r.skills ?? []) : []);
     if (r.ok && !r.skills?.length) this.say('ce dépôt ne définit aucun skill', '');
@@ -259,8 +262,8 @@ export class SkillsViewComponent implements OnInit {
   async doImport(): Promise<void> {
     const names = [...this.picked()];
     const r = await this.village.send<Reply & { imported?: string[] }>(
-      this.discoveredSociety
-        ? { type: 'skill:import', societyId: this.discoveredSociety, names }
+      this.discoveredProject
+        ? { type: 'skill:import', projectId: this.discoveredProject, names }
         : { type: 'skill:import', source: 'user', names },
     );
     if (!r.ok) {

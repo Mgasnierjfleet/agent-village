@@ -32,7 +32,7 @@ import { VillageService } from './village.service';
 })
 export class OpenFolderComponent {
   readonly managerId = input<string | null>(null);
-  readonly societyId = input<string | null>(null);
+  readonly projectId = input<string | null>(null);
   /** Shown in the tooltip. The daemon resolves the real one; this only tells. */
   readonly path = input<string | null>(null);
 
@@ -50,7 +50,7 @@ export class OpenFolderComponent {
   async open(mode: 'files' | 'editor'): Promise<void> {
     const target = this.managerId()
       ? { managerId: this.managerId()! }
-      : { societyId: this.societyId() ?? '' };
+      : { projectId: this.projectId() ?? '' };
 
     const r = await this.village.send<Reply>({ type: 'open:path', ...target, mode });
     if (!r.ok) {

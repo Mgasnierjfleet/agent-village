@@ -39,14 +39,17 @@ import {
 } from './pixel/camera';
 import {
   type AgentSpot,
+  type District,
   type MapLayout,
   type Office,
   type ScreenSpot,
   agentAt,
+  districtAt,
   hash,
   layout,
   officeAt,
   screenAt,
+  teamOf,
 } from './pixel/layout';
 import { TILE, type SpriteSet, buildSprites } from './pixel/sprites';
 
@@ -83,26 +86,29 @@ const WHEEL_STEP = 1.0015;
       <div class="vm-tip" [style.left.px]="tip().x" [style.top.px]="tip().y">
         <b>{{ h.name }}</b>
         <span>{{ h.state }}</span>
-        @if (!h.driveable) { <span class="vm-tip-dim">sous-agent</span> }
+        @if (h.role === 'sub') { <span class="vm-tip-dim">sous-agent</span> }
+        @else if (h.role === 'dev') { <span class="vm-tip-dim">dev — clic pour son terminal</span> }
+        @else { <span class="vm-tip-dim">manager — son équipe est reliée</span> }
       </div>
     }
 
     @if (hoveredScreen(); as s) {
       <div class="vm-tip" [style.left.px]="tip().x" [style.top.px]="tip().y">
-        <b>{{ s.kind === 'society' ? 'Le dépôt : ' + s.label : 'Le travail de ' + s.label }}</b>
+        <b>{{ s.kind === 'project' ? 'Le dépôt : ' + s.label : 'Le travail de ' + s.label }}</b>
         <span>{{ screenHint(s) }}</span>
       </div>
     }
 
     @if (!societies().length) {
       <p class="vm-empty">
-        Aucune société. Ajoute un dépôt avec « + Société » pour peupler le village.
+        Aucune société. Ajoute un projet avec « + Projet » pour peupler le village.
       </p>
     }
 
     <div class="vm-help">
-      clic-glisser pour te déplacer · molette pour zoomer · clic sur un manager pour son terminal ·
-      clic sur un écran pour lancer le projet, clic droit pour l’éteindre
+      clic-glisser pour te déplacer · molette pour zoomer · clic sur un manager ou un dev pour son
+      terminal · survol pour voir son équipe · clic sur un écran pour lancer le projet, clic droit
+      pour l’éteindre
     </div>
   `,
 })
@@ -275,7 +281,7 @@ export class VillageCanvasComponent implements AfterViewInit, OnDestroy {
     const hit = agentAt(this.map(), world);
 
     if (hit) {
-      // A subagent has no terminal of its own; clicking one opens its manager's.
+      // A subagent has no terminal of its own; clicking one opens its member's.
       const manager = this.societies()
         .flatMap((s) => s.managers)
         .find((m) => m.id === hit.managerId);
@@ -283,10 +289,11 @@ export class VillageCanvasComponent implements AfterViewInit, OnDestroy {
       return;
     }
 
-    // Clicking the room rather than someone in it: that is the society itself.
-    const office = officeAt(this.map(), world);
-    if (!office) return;
-    const society = this.societies().find((s) => s.id === office.id);
+    // Clicking a building, the plaza or the pavement rather than someone on
+    // it: that is the society itself.
+    const societyId = officeAt(this.map(), world)?.societyId ?? districtAt(this.map(), world)?.id;
+    if (!societyId) return;
+    const society = this.societies().find((s) => s.id === societyId);
     if (society) this.societyClick.emit(society);
   }
 
@@ -341,7 +348,7 @@ export class VillageCanvasComponent implements AfterViewInit, OnDestroy {
 
     // The first frame with a real map is the one worth framing. Opening on the
     // whole village is the only view that tells you how large the fleet is.
-    if (!this.centred && this.map().offices.length) {
+    if (!this.centred && this.map().districts.length) {
       this.centred = true;
       this.fit();
     }
@@ -381,9 +388,30 @@ export class VillageCanvasComponent implements AfterViewInit, OnDestroy {
 
     this.ground(ctx, sp, view, map, scale);
 
+    // The quarter's pavement first, then its buildings on top of it.
+    for (const d of map.districts) {
+      this.quarter(ctx, sp, d, scale);
+    }
+
     for (const office of map.offices) {
       this.room(ctx, sp, office, scale);
     }
+
+    // The plaza's people after the buildings, so none is hidden by a wall.
+    for (const d of map.districts) {
+      for (const desk of d.desks) {
+        ctx.drawImage(sp.desk, Math.round(desk.x), Math.round(desk.y));
+        for (const seat of desk.side) {
+          ctx.drawImage(sp.deskSmall, Math.round(seat.x), Math.round(seat.y));
+        }
+      }
+      for (const a of d.agents) this.character(ctx, sp, a);
+      ctx.drawImage(sp.sign, d.plaza.x + d.plaza.w / 2 - 15, d.plaza.y + d.plaza.h - TILE * 1.4);
+    }
+
+    // A hovered member draws its whole mission: manager on the plaza, devs
+    // in their buildings — the team is otherwise scattered across the quarter.
+    this.team(ctx);
 
     // After the rooms: a screen stands in front of what it belongs to.
     for (const s of map.screens) {
@@ -395,6 +423,23 @@ export class VillageCanvasComponent implements AfterViewInit, OnDestroy {
      * covers a label and every label is sharp.
      */
     const deskLabels = scale >= DESK_LABEL_SCALE;
+    for (const d of map.districts) {
+      this.text({ x: d.plaza.x + d.plaza.w / 2, y: d.plaza.y + d.plaza.h - TILE * 0.35 }, d.name, {
+        size: scale < TEXTURE_SCALE ? 13 : 15,
+        weight: '700',
+        color: d.blocked ? '#f5a524' : '#f3ead8',
+        plate: 'rgba(20,24,32,0.55)',
+      });
+      if (!deskLabels) continue;
+      for (const desk of d.desks) {
+        this.text({ x: desk.x + TILE, y: desk.y - 4 }, shortBranch(desk.branch), {
+          size: 11,
+          weight: '500',
+          color: '#ffe2a8',
+          plate: 'rgba(10,14,22,0.72)',
+        });
+      }
+    }
     for (const office of map.offices) {
       this.text(
         { x: office.x + office.w / 2, y: office.y + office.h - TILE * 0.55 },
@@ -548,6 +593,62 @@ export class VillageCanvasComponent implements AfterViewInit, OnDestroy {
 
     // The signpost stands in front of the office, below the wall.
     ctx.drawImage(sp.sign, office.x + office.w / 2 - 15, office.y + office.h - TILE);
+  }
+
+  /**
+   * A society's quarter: a paved square under its buildings and plaza, with a
+   * kerb so two quarters side by side never read as one.
+   */
+  private quarter(ctx: CanvasRenderingContext2D, sp: SpriteSet, d: District, scale: number): void {
+    ctx.fillStyle = d.blocked ? '#8a6a3c' : '#7c7466';
+    ctx.fillRect(d.x, d.y, d.w, d.h);
+    ctx.fillStyle = '#a39a86';
+    ctx.fillRect(d.x + 2, d.y + 2, d.w - 4, d.h - 4);
+
+    if (scale >= TEXTURE_SCALE) {
+      const cols = Math.floor(d.plaza.w / TILE);
+      const rows = Math.floor(d.plaza.h / TILE);
+      for (let ty = 0; ty < rows; ty++) {
+        for (let tx = 0; tx < cols; tx++) {
+          ctx.drawImage(sp.path, d.plaza.x + tx * TILE, d.plaza.y + ty * TILE);
+        }
+      }
+    } else {
+      ctx.fillStyle = '#c2a878';
+      ctx.fillRect(d.plaza.x, d.plaza.y, d.plaza.w, d.plaza.h);
+    }
+  }
+
+  /** Dashed lines from a hovered member to the rest of its mission. */
+  private team(ctx: CanvasRenderingContext2D): void {
+    const h = this.hovered();
+    if (!h || h.role === 'sub') return;
+    const team = teamOf(this.map(), h.missionId);
+    if (team.length < 2) return;
+    const centre = (a: AgentSpot) => ({ x: a.x + TILE * 0.75, y: a.y + TILE * 0.75 });
+    const hub = team.find((a) => a.role === 'manager') ?? team[0];
+    const from = centre(hub);
+    ctx.save();
+    ctx.strokeStyle = 'rgba(245,165,36,0.9)';
+    ctx.lineWidth = 1.5;
+    ctx.setLineDash([4, 3]);
+    for (const a of team) {
+      if (a === hub) continue;
+      const to = centre(a);
+      ctx.beginPath();
+      ctx.moveTo(from.x, from.y);
+      ctx.lineTo(to.x, to.y);
+      ctx.stroke();
+    }
+    ctx.setLineDash([]);
+    for (const a of team) {
+      const c = centre(a);
+      ctx.strokeStyle = '#f5a524';
+      ctx.beginPath();
+      ctx.ellipse(c.x, c.y, TILE, TILE * 0.95, 0, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    ctx.restore();
   }
 
   /**

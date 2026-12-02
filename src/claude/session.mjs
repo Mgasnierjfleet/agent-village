@@ -66,18 +66,28 @@ export function sanitizedEnv(base = process.env) {
  * transcript is findable by filename. Guessing it — "the newest .jsonl after
  * the spawn" — races the moment two managers start at once.
  */
-export function buildArgs({ sessionId, mission, label }) {
+export function buildArgs({ sessionId, mission, label, extra = [] }) {
 	return [
 		'--session-id',
 		sessionId,
 		'--name',
 		String(label ?? 'mission').slice(0, 60),
+		/*
+		 * Role options (rfc-societes-multi-projets §3): system prompt, MCP
+		 * config, allowed tools. They go BEFORE `--permission-mode` on purpose:
+		 * `--mcp-config` and `--allowedTools` are variadic, and a variadic
+		 * option followed by the positional prompt would swallow the mission as
+		 * one more value. A single-value option in between closes the list.
+		 */
+		...extra,
 		// Normal permission mode. NEVER --dangerously-skip-permissions: it would
 		// remove the permission prompts, and with them half the blockers the
 		// village exists to surface.
 		'--permission-mode',
 		'manual',
-		String(mission ?? ''),
+		// A dev hired with no task yet starts on an empty prompt: it waits for
+		// whoever talks to it first, the user or its manager.
+		...(String(mission ?? '').trim() ? [String(mission)] : []),
 	];
 }
 

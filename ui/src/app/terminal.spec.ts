@@ -17,6 +17,11 @@ import { VillageService } from './village.service';
 function manager(): Manager {
   return {
     id: 'm1',
+    role: 'manager',
+    missionId: 'mi1',
+    projectId: null,
+    projectName: null,
+    folder: null,
     sessionId: 'sess-1',
     title: 'mission',
     mission: 'mission',

@@ -37,10 +37,16 @@ function manager(
   id: string,
   subs: Subagent[] = [],
   state: Manager['state'] = 'working',
-  tree: { branch?: string; worktreePath?: string } = {},
+  tree: { branch?: string; worktreePath?: string; missionId?: string; role?: Manager['role'] } = {},
 ): Manager {
   return {
     id,
+    role: tree.role ?? 'manager',
+    // One mission per branch unless said otherwise: the card is the mission.
+    missionId: tree.missionId ?? `mi-${tree.branch ?? id}`,
+    projectId: null,
+    projectName: null,
+    folder: null,
     sessionId: `sess-${id}`,
     title: `mission ${id}`,
     mission: `mission ${id}`,
@@ -62,10 +68,9 @@ function society(managers: Manager[]): Society {
   return {
     id: 'soc1',
     name: 'agent-village',
-    repoPath: 'C:/Projets/agent-village',
-    origin: null,
-    defaultBranch: 'master',
     managed: true,
+    projects: [],
+    missions: [],
     managers,
   };
 }
@@ -149,7 +154,7 @@ describe('la réconciliation du village', () => {
    * The branch used to appear nowhere, so parallel work was indistinguishable
    * from a crowd of characters in one room.
    */
-  it('regroupe par worktree, une carte par branche', () => {
+  it('regroupe par mission, une carte par branche', () => {
     fixture.componentRef.setInput(
       'society',
       society([
@@ -167,26 +172,23 @@ describe('la réconciliation du village', () => {
     expect(branches).toEqual(['village/auth', 'village/paiement']);
   });
 
-  it('une société sans manager affiche zéro worktree', () => {
+  it('une société sans membre affiche zéro mission', () => {
     fixture.componentRef.setInput('society', society([]));
     fixture.detectChanges();
     expect(fixture.nativeElement.querySelectorAll('.worktree').length).toBe(0);
   });
 
   /*
-   * Observed in real use: `feature/recurrent2` rendered twice for one
-   * repository, five agents under one card and two under the other. The cwd
-   * recorded in a transcript comes from whatever shell started the session, so
-   * the same directory arrives as both `C:\…` and `c:\…`.
+   * A mission's team is scattered across directories — the manager at the
+   * mission root, each dev in its project's worktree — and still one card.
    */
-  it('la casse de la lettre de lecteur ne scinde pas un worktree en deux', () => {
+  it('une mission fait une seule carte, manager et devs ensemble', () => {
     fixture.componentRef.setInput(
       'society',
       society([
-        manager('m1', [], 'idle', { worktreePath: 'C:\\Projets\\hsh', branch: 'feature/x' }),
-        manager('m2', [], 'idle', { worktreePath: 'c:\\Projets\\hsh', branch: 'feature/x' }),
-        // Separator style and a trailing slash are the same directory too.
-        manager('m3', [], 'idle', { worktreePath: 'C:/Projets/hsh/', branch: 'feature/x' }),
+        manager('d1', [], 'working', { worktreePath: 'C:/av/m/x/front', missionId: 'mx', role: 'dev' }),
+        manager('m1', [], 'idle', { worktreePath: 'C:/av/m/x', missionId: 'mx' }),
+        manager('d2', [], 'working', { worktreePath: 'C:/av/m/x/back', missionId: 'mx', role: 'dev' }),
       ]),
     );
     fixture.detectChanges();
@@ -194,7 +196,6 @@ describe('la réconciliation du village', () => {
     expect(fixture.nativeElement.querySelectorAll('.worktree').length).toBe(1);
     expect(fixture.nativeElement.querySelectorAll('.team').length).toBe(3);
   });
-
 
   it('le niveau worktree ne casse pas la réutilisation des noeuds', () => {
     // The invariant has to survive the extra nesting, or the animations die

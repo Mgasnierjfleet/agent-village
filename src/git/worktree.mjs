@@ -48,11 +48,27 @@ export function worktreePathFor(societyId, managerId, root) {
 	return path.join(worktreesRoot(root), String(societyId).slice(0, 8), String(managerId).slice(0, 8));
 }
 
-export async function createWorktree({ repoPath, societyId, managerId, mission, base, root }) {
-	const dest = worktreePathFor(societyId, managerId, root);
+/**
+ * Create a worktree on a new branch.
+ *
+ * `dest` and `branch` are optional overrides for missions: every project of a
+ * mission gets its worktree inside the mission directory, on the SAME branch
+ * name, so "the mission's branch" means one thing across repositories.
+ */
+export async function createWorktree({
+	repoPath,
+	societyId,
+	managerId,
+	mission,
+	base,
+	root,
+	dest: destOverride,
+	branch: branchOverride,
+}) {
+	const dest = destOverride ?? worktreePathFor(societyId, managerId, root);
 	if (fs.existsSync(dest)) return { ok: false, error: `workspace déjà présent : ${dest}` };
 
-	const branch = branchNameFor(mission);
+	const branch = branchOverride ?? branchNameFor(mission);
 	const baseRef = base || 'HEAD';
 	fs.mkdirSync(path.dirname(dest), { recursive: true });
 
@@ -64,6 +80,23 @@ export async function createWorktree({ repoPath, societyId, managerId, mission, 
 		return { ok: false, error: (r.stderr || r.error || 'échec').split('\n').pop().slice(0, 200) };
 	}
 	return { ok: true, worktreePath: dest, branch, base: baseRef };
+}
+
+/**
+ * Move a worktree, keeping git's bookkeeping right.
+ *
+ * This is how a warm spare joins a mission: `git worktree move` is a rename
+ * plus an update of the repository's admin files, so the dependencies that
+ * took 37 seconds to install come along for free.
+ */
+export async function moveWorktree({ repoPath, from, to }) {
+	if (fs.existsSync(to)) return { ok: false, error: `destination déjà présente : ${to}` };
+	fs.mkdirSync(path.dirname(to), { recursive: true });
+	const r = await git(['worktree', 'move', '--', from, to], { cwd: repoPath, timeout: 60_000 });
+	if (!r.ok) {
+		return { ok: false, error: (r.stderr || r.error || 'échec').split('\n').pop().slice(0, 200) };
+	}
+	return { ok: true, worktreePath: to };
 }
 
 /** Uncommitted changes, tracked or not. */

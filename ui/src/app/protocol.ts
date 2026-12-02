@@ -46,8 +46,24 @@ export interface Subagent {
   blocker: Blocker | null;
 }
 
+/**
+ * A member of a mission (rfc-societes-multi-projets §2).
+ *
+ * `manager` coordinates a mission from its root, or — legacy, `projectId`
+ * set — codes in its one project as before. `dev` works in one project of a
+ * mission. Both are driven the same way: a session in a directory.
+ */
+export type Role = 'manager' | 'dev';
+
 export interface Manager {
   id: string;
+  role: Role;
+  missionId: string;
+  /** The project a dev (or a legacy manager) works in; null for a coordinator. */
+  projectId: string | null;
+  projectName: string | null;
+  /** Its folder inside the mission directory, e.g. `front`. */
+  folder: string | null;
   sessionId: string;
   title: string | null;
   mission: string | null;
@@ -58,24 +74,58 @@ export interface Manager {
   action: string | null;
   ageMs: number;
   blocker: Blocker | null;
+  /** The last turn has ended: what the relay tells the manager about. */
+  turnEnded?: boolean;
+  lastText?: string | null;
   color: string;
   /** False for sessions started outside the app: readable, not driveable. */
   driveable: boolean;
   subagents: Subagent[];
 }
 
+/** One git repository. It belongs to exactly one society. */
+export interface Project {
+  id: string;
+  name: string;
+  repoPath: string;
+  origin: string | null;
+  defaultBranch: string;
+  /** What this project's devs are hired with. */
+  agents: string[];
+  skills: string[];
+}
+
+export interface MissionProject {
+  projectId: string;
+  folder: string;
+  name: string;
+  worktreePath: string;
+}
+
+/** One branch name, one directory, a worktree per project it spans. */
+export interface Mission {
+  id: string;
+  text: string;
+  branch: string;
+  dir: string;
+  /** Migrated from the one-repository model: one project, no devs. */
+  legacy: boolean;
+  projects: MissionProject[];
+}
+
+/** A named group of projects, and the missions run across them. */
 export interface Society {
   id: string;
   name: string;
-  repoPath: string | null;
-  origin: string | null;
-  defaultBranch: string | null;
   /** False for the read-only buckets that group external sessions. */
   managed: boolean;
-  /** Subagent templates this society hires with — a subset of the library. */
+  /** Subagent templates this society's MANAGERS are hired with. */
   agents?: string[];
-  /** Skills this society hires with, chosen the same way. */
+  /** Skills its managers are hired with, chosen the same way. */
   skills?: string[];
+  projects: Project[];
+  missions: Mission[];
+  /** Every member, managers and devs alike, each with its role. */
   managers: Manager[];
 }
 
@@ -114,18 +164,26 @@ export interface Renderable {
 export type OutboundMessage =
   | { type: 'ping' }
   | { type: 'society:list' }
-  | { type: 'society:add'; target: string }
-  | { type: 'society:pick' }
+  | { type: 'society:create'; name: string }
+  | { type: 'society:rename'; id: string; name: string }
   | { type: 'society:remove'; id: string }
   | { type: 'society:setAgents'; societyId: string; names: string[] }
   | { type: 'society:setSkills'; societyId: string; names: string[] }
+  | { type: 'project:add'; target: string; societyId?: string }
+  | { type: 'project:pick' }
+  | { type: 'project:remove'; id: string }
+  | { type: 'project:move'; id: string; societyId: string }
+  | { type: 'project:setAgents'; projectId: string; names: string[] }
+  | { type: 'project:setSkills'; projectId: string; names: string[] }
   | {
       type: 'manager:hire';
       societyId: string;
+      projectIds: string[];
       mission: string;
       agents?: string[];
       skills?: string[];
     }
+  | { type: 'dev:hire'; missionId: string; projectId: string; task?: string }
   | { type: 'manager:agents'; managerId: string }
   | { type: 'manager:agentAdd'; managerId: string; name: string }
   | { type: 'manager:agentRemove'; managerId: string; name: string }
@@ -137,15 +195,15 @@ export type OutboundMessage =
   | { type: 'agent:get'; name: string }
   | { type: 'agent:save'; agent: AgentTemplate }
   | { type: 'agent:remove'; name: string }
-  | { type: 'agent:discover'; societyId: string }
-  | { type: 'agent:import'; societyId: string; names: string[] }
+  | { type: 'agent:discover'; projectId: string }
+  | { type: 'agent:import'; projectId: string; names: string[] }
   | { type: 'skill:list' }
   | { type: 'skill:get'; name: string }
   | { type: 'skill:save'; skill: SkillTemplate }
   | { type: 'skill:remove'; name: string }
-  | { type: 'skill:discover'; societyId: string }
+  | { type: 'skill:discover'; projectId: string }
   | { type: 'skill:discover'; source: 'user' }
-  | { type: 'skill:import'; societyId: string; names: string[] }
+  | { type: 'skill:import'; projectId: string; names: string[] }
   | { type: 'skill:import'; source: 'user'; names: string[] }
   | { type: 'manager:stop'; managerId: string }
   | { type: 'manager:wake'; managerId: string }
@@ -153,12 +211,12 @@ export type OutboundMessage =
   | { type: 'manager:changes'; managerId: string }
   | { type: 'manager:tree'; managerId: string }
   | { type: 'manager:fileDiff'; managerId: string; path: string }
-  | { type: 'manager:dismiss'; managerId: string; force?: boolean }
-  | { type: 'preview:start'; managerId?: string; societyId?: string }
-  | { type: 'preview:stop'; managerId?: string; societyId?: string }
-  | { type: 'preview:status'; managerId?: string; societyId?: string }
+  | { type: 'manager:dismiss'; managerId: string; force?: boolean; withDevs?: boolean }
+  | { type: 'preview:start'; managerId?: string; projectId?: string }
+  | { type: 'preview:stop'; managerId?: string; projectId?: string }
+  | { type: 'preview:status'; managerId?: string; projectId?: string }
   | { type: 'preview:list' }
-  | { type: 'open:path'; managerId?: string; societyId?: string; mode?: 'files' | 'editor' }
+  | { type: 'open:path'; managerId?: string; projectId?: string; mode?: 'files' | 'editor' }
   | { type: 'open:tools' }
   | { type: 'shell:open'; managerId: string }
   | { type: 'shell:close'; managerId: string }
@@ -230,6 +288,15 @@ export interface DismissReply extends Reply {
   needsConfirm?: boolean;
   reason?: 'dirty' | 'unmerged';
   count?: number;
+  /** One line per project at stake, when a whole mission would close. */
+  details?: string[];
+  missionClosed?: boolean;
+}
+
+export interface HireReply extends Reply {
+  missionId?: string;
+  managerId?: string;
+  devId?: string;
 }
 
 /** `U` is untracked — a file git has never seen, so no diff mentions it. */
@@ -280,6 +347,8 @@ export interface AttachReply extends Reply {
 
 export interface AddSocietyReply extends Reply {
   name?: string;
+  /** The society the project landed in. */
+  societyName?: string;
   cloned?: boolean;
   /** The folder was not a repository and the daemon made it one. */
   initialised?: boolean;

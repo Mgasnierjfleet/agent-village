@@ -52,6 +52,9 @@ type NoticeKind = 'ok' | 'err' | 'busy' | '';
         <button id="notify" type="button" (click)="notify.ask()">Activer les notifications</button>
       }
       <button id="add-toggle" type="button" [disabled]="broken()" (click)="toggleAdd()">
+        + Projet
+      </button>
+      <button id="soc-create" type="button" [disabled]="broken()" (click)="createSociety()">
         + Société
       </button>
       <span id="link" title="état du flux" [class]="linkClass()">{{ linkLabel() }}</span>
@@ -59,6 +62,15 @@ type NoticeKind = 'ok' | 'err' | 'busy' | '';
 
     @if (adding() || notice()) {
       <form id="add-form" (submit)="addSociety($event)">
+        <!-- Which society the project joins. None yet: the daemon creates the
+             default one with the first project. -->
+        @if (societies().length) {
+          <select id="add-society" [disabled]="addBusy()" title="la société qui accueille ce projet">
+            @for (s of societies(); track s.id) {
+              <option [value]="s.id" [selected]="s.id === selected()">{{ s.name }}</option>
+            }
+          </select>
+        }
         <input
           id="add-input"
           type="text"
@@ -108,9 +120,11 @@ type NoticeKind = 'ok' | 'err' | 'busy' | '';
         @if (selectedSociety(); as s) {
           <app-society-panel
             [society]="s"
+            [societies]="societies()"
             (close)="selected.set(null)"
-            (remove)="removeSociety(s); selected.set(null)"
+            (remove)="removeSociety(s)"
             (hire)="hireManager(s, $event)"
+            (memberClick)="onManagerClick($event)"
           />
         }
       } @else {
@@ -149,8 +163,8 @@ npm start</pre>
         </div>
       } @else if (!societies().length) {
         <p class="empty">
-          Aucune société. Ajoute un dépôt avec « + Société », puis embauche un manager : il
-          travaillera dans son propre worktree.
+          Aucune société. Ajoute un projet avec « + Projet » (une société par défaut est créée),
+          puis embauche un manager sur un ou plusieurs projets : il coordonne un dev par projet.
         </p>
       } @else {
         @for (s of societies(); track s.id) {
@@ -270,6 +284,7 @@ export class App {
     event.preventDefault();
     const form = event.target as HTMLFormElement;
     const input = form.querySelector('input');
+    const societyId = (form.querySelector('#add-society') as HTMLSelectElement | null)?.value || undefined;
     const target = input?.value.trim() ?? '';
     if (!target) {
       this.say('choisis un dossier (Parcourir…) ou colle un chemin / une URL', 'err');
@@ -281,17 +296,18 @@ export class App {
     // A clone can take minutes; say so rather than looking frozen.
     this.say(target.includes('://') ? 'clonage en cours…' : 'lecture du dépôt…', 'busy');
 
-    const r = await this.village.send<AddSocietyReply>({ type: 'society:add', target });
+    const r = await this.village.send<AddSocietyReply>({ type: 'project:add', target, societyId });
     this.addBusy.set(false);
 
     if (r.ok) {
       // Initialising a repository writes to the user's folder, so it is said
       // out loud rather than folded into a plain "ajouté".
+      const where = r.societyName ? ` dans « ${r.societyName} »` : '';
       const what = r.cloned
-        ? `cloné : ${r.name}`
+        ? `cloné : ${r.name}${where}`
         : r.initialised
-          ? `dépôt git initialisé — ajouté : ${r.name}`
-          : `ajouté : ${r.name}`;
+          ? `dépôt git initialisé — ajouté : ${r.name}${where}`
+          : `ajouté : ${r.name}${where}`;
       this.say(what, 'ok');
       if (input) input.value = '';
       setTimeout(() => {
@@ -307,7 +323,7 @@ export class App {
   async pickFolder(): Promise<void> {
     this.addBusy.set(true);
     this.say('sélecteur de dossier ouvert…', 'busy');
-    const r = await this.village.send<PickFolderReply>({ type: 'society:pick' });
+    const r = await this.village.send<PickFolderReply>({ type: 'project:pick' });
     this.addBusy.set(false);
     if (!r.ok) {
       this.say(r.error ?? 'sélecteur indisponible', 'err');
@@ -325,18 +341,43 @@ export class App {
   }
 
   async removeSociety(s: Society): Promise<void> {
-    if (!confirm('Retirer cette société du village ?\n\nLe dépôt reste sur le disque.')) return;
+    if (
+      !confirm(
+        `Retirer la société « ${s.name} » du village ?\n\nSes projets en sortent aussi. Les dépôts restent sur le disque.`,
+      )
+    )
+      return;
     const r = await this.village.send({ type: 'society:remove', id: s.id });
-    if (!r.ok) this.say(r.error ?? 'échec du retrait', 'err');
+    if (!r.ok) {
+      this.say(r.error ?? 'échec du retrait', 'err');
+      return;
+    }
+    if (this.selected() === s.id) this.selected.set(null);
+  }
+
+  /** A society is only a name until projects are added to it. */
+  async createSociety(): Promise<void> {
+    const name = prompt('Nom de la nouvelle société :');
+    if (!name?.trim()) return;
+    const r = await this.village.send<AddSocietyReply>({ type: 'society:create', name });
+    if (!r.ok) {
+      this.say(r.error ?? 'création impossible', 'err');
+      return;
+    }
+    this.selected.set(String(r['id'] ?? ''));
+    this.view.set('village');
+    this.say(`société créée : ${r.name} — ajoute-lui des projets`, 'ok');
+    setTimeout(() => this.say('', ''), 3000);
   }
 
   async hireManager(
     s: Society,
-    req: { mission: string; agents: string[]; skills?: string[] },
+    req: { mission: string; projectIds: string[]; agents: string[]; skills?: string[] },
   ): Promise<void> {
     const r = await this.village.send({
       type: 'manager:hire',
       societyId: s.id,
+      projectIds: req.projectIds,
       mission: req.mission,
       agents: req.agents,
       /*
@@ -376,7 +417,7 @@ export class App {
       return;
     }
 
-    const target = s.managerId ? { managerId: s.managerId } : { societyId: s.societyId ?? '' };
+    const target = s.managerId ? { managerId: s.managerId } : { projectId: s.projectId ?? '' };
     this.say(`démarrage de ${s.label}…`, 'busy');
     const r = await this.village.send<PreviewReply>({ type: 'preview:start', ...target });
     if (!r.ok) {
@@ -399,7 +440,7 @@ export class App {
 
   /** Right-click on a lit screen: stop that server, from the map. */
   async onScreenStop(s: ScreenSpot): Promise<void> {
-    const target = s.managerId ? { managerId: s.managerId } : { societyId: s.societyId ?? '' };
+    const target = s.managerId ? { managerId: s.managerId } : { projectId: s.projectId ?? '' };
     const r = await this.village.send({ type: 'preview:stop', ...target });
     if (!r.ok) {
       this.say(r.error ?? 'arrêt impossible', 'err');
@@ -430,6 +471,13 @@ export class App {
         return;
       const r = await this.village.send({ type: 'manager:wake', managerId: m.id });
       if (!r.ok) alert(r.error ?? 'réveil impossible');
+      return;
+    }
+
+    // Worktrees are still being placed: there is no session to open yet.
+    if (m.state === 'preparing') {
+      this.say('workspace en préparation — le terminal s’ouvre dès que la session démarre', 'busy');
+      setTimeout(() => this.say('', ''), 3000);
       return;
     }
 

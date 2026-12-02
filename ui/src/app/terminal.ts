@@ -58,6 +58,7 @@ const THEME = {
       @if (societyName()) {
         <span class="term-soc">{{ societyName() }}</span>
       }
+      @if (roleLabel()) { <span class="term-role">{{ roleLabel() }}</span> }
       <span class="term-title">{{ title() }}</span>
 
       <!--
@@ -100,6 +101,31 @@ const THEME = {
         ×
       </button>
     </header>
+    <!--
+      Dismissing a coordinating manager asks one more thing: its devs stay by
+      default (rfc-societes-multi-projets §3.4), and taking them along is an
+      explicit, unchecked choice.
+    -->
+    @if (confirming()) {
+      <div class="term-confirm">
+        <p>
+          Congédier ce {{ isDev() ? 'dev' : 'manager' }} ?
+          @if (closesMission()) {
+            La mission se termine : ses worktrees seront supprimés, les branches restent dans les dépôts.
+          } @else {
+            Sa session s’arrête ; les worktrees de la mission restent.
+          }
+        </p>
+        @if (devCount() > 0) {
+          <label>
+            <input type="checkbox" [checked]="withDevs()" (change)="withDevs.set(!withDevs())" />
+            Renvoyer aussi les devs de la mission ({{ devCount() }})
+          </label>
+        }
+        <button type="button" (click)="confirmDismiss()">Congédier</button>
+        <button type="button" class="secondary" (click)="confirming.set(false)">Annuler</button>
+      </div>
+    }
     @if (showAgents() && current()) {
       <app-manager-agents [managerId]="current()!" (close)="showAgents.set(false)" />
     }
@@ -123,6 +149,39 @@ export class TerminalComponent implements AfterViewInit, OnDestroy {
   private readonly hostRef = viewChild.required<ElementRef<HTMLDivElement>>('host');
 
   readonly current = signal<string | null>(null);
+  /** Read defensively: the panel exists before the first world arrives. */
+  private readonly societies = computed(() => this.village.world()?.societies ?? []);
+  /** The member on screen, refreshed from the world so its team stays current. */
+  private readonly member = computed<Manager | null>(() => {
+    const id = this.current();
+    if (!id) return null;
+    for (const s of this.societies()) {
+      const m = s.managers.find((x) => x.id === id);
+      if (m) return m;
+    }
+    return null;
+  });
+  readonly isDev = computed(() => this.member()?.role === 'dev');
+  readonly roleLabel = computed(() => {
+    const m = this.member();
+    if (!m) return '';
+    if (m.role === 'dev') return `dev ${m.projectName ?? m.folder ?? ''}`.trim();
+    return m.projectId ? 'manager' : 'manager · coordonne';
+  });
+  /** The other members of its mission: what "with its devs" would take along. */
+  private readonly teammates = computed<Manager[]>(() => {
+    const m = this.member();
+    if (!m) return [];
+    return this.societies()
+      .flatMap((s) => s.managers)
+      .filter((x) => x.missionId === m.missionId && x.id !== m.id);
+  });
+  readonly devCount = computed(() =>
+    this.member()?.role === 'manager' ? this.teammates().filter((x) => x.role === 'dev').length : 0,
+  );
+  readonly confirming = signal(false);
+  readonly withDevs = signal(false);
+  readonly closesMission = computed(() => !this.teammates().length || (this.withDevs() && this.devCount() === this.teammates().length));
   readonly title = signal('');
   readonly societyName = signal('');
   /** Where this manager actually works, on disk. */
@@ -287,22 +346,32 @@ export class TerminalComponent implements AfterViewInit, OnDestroy {
    * The only destructive action in this panel, so the guard is explicit and
    * the confirmation carries the count of what would be lost.
    */
-  async dismiss(): Promise<void> {
+  dismiss(): void {
+    if (!this.current()) return;
+    // Unchecked every time: taking the devs along is never the default.
+    this.withDevs.set(false);
+    this.confirming.set(true);
+  }
+
+  async confirmDismiss(): Promise<void> {
     const id = this.current();
     if (!id) return;
-    if (!confirm('Congédier ce manager ?\n\nSon workspace sera supprimé. La branche reste dans le dépôt.'))
-      return;
+    this.confirming.set(false);
+    const withDevs = this.withDevs();
 
-    let r = await this.village.send<DismissReply>({ type: 'manager:dismiss', managerId: id });
+    let r = await this.village.send<DismissReply>({ type: 'manager:dismiss', managerId: id, withDevs });
     if (r.needsConfirm) {
-      const what =
-        r.reason === 'dirty'
+      // One question for the whole mission, listing every project at stake.
+      const what = r.details?.length
+        ? r.details.join('\n')
+        : r.reason === 'dirty'
           ? `${r.count} fichier(s) non commités`
           : `${r.count} commit(s) non fusionnés`;
-      if (!confirm(`${what} seront définitivement perdus.\n\nConfirmer ?`)) return;
+      if (!confirm(`Seront définitivement perdus :\n${what}\n\nConfirmer ?`)) return;
       r = await this.village.send<DismissReply>({
         type: 'manager:dismiss',
         managerId: id,
+        withDevs,
         force: true,
       });
     }
