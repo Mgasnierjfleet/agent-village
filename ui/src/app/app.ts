@@ -15,6 +15,7 @@ import {
 } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { AgentsViewComponent } from './agents-view';
+import { IconComponent, LogoComponent } from './icon';
 import { NotifyService } from './notify.service';
 import type { ScreenSpot } from './pixel/layout';
 import type { AddSocietyReply, AgentListReply, PickFolderReply, Manager, PreviewReply, Society } from './protocol';
@@ -37,27 +38,41 @@ type NoticeKind = 'ok' | 'err' | 'busy' | '';
     SocietyPanelComponent,
     TerminalComponent,
     VillageCanvasComponent,
+    IconComponent,
+    LogoComponent,
   ],
   template: `
     <header id="bar">
-      <h1>Agent&nbsp;Village</h1>
+      <div class="brand">
+        <app-logo />
+        <h1>Agent Village</h1>
+      </div>
       <div id="counts">
         @for (p of pills(); track p.label) {
-          <span class="pill" [class.alarm]="p.alarm" [hidden]="p.hidden">
-            <b>{{ p.n }}</b><span>{{ p.label }}</span>
-          </span>
+          @if (!p.hidden) {
+            <span class="pill" [attr.data-kind]="p.kind" [class.alarm]="p.alarm">
+              <i class="pill-dot"></i><b>{{ p.n }}</b><span>{{ p.label }}</span>
+            </span>
+          }
         }
       </div>
-      @if (notify.canAsk()) {
-        <button id="notify" type="button" (click)="notify.ask()">Activer les notifications</button>
-      }
-      <button id="add-toggle" type="button" [disabled]="broken()" (click)="toggleAdd()">
-        + Projet
-      </button>
-      <button id="soc-create" type="button" [disabled]="broken()" (click)="createSociety()">
-        + Société
-      </button>
-      <span id="link" title="état du flux" [class]="linkClass()">{{ linkLabel() }}</span>
+      <div class="bar-actions">
+        @if (notify.canAsk()) {
+          <button id="notify" class="bar-btn icon" type="button" title="Activer les notifications" (click)="notify.ask()">
+            <app-icon name="bell" />
+            <i class="bar-badge"></i>
+          </button>
+        }
+        <div class="bar-group">
+          <button id="add-toggle" class="bar-btn" type="button" [class.on]="adding()" [disabled]="broken()" (click)="toggleAdd()">
+            <app-icon name="plus" [size]="14" /> Projet
+          </button>
+          <button id="soc-create" class="bar-btn" type="button" [disabled]="broken()" (click)="createSociety()">
+            <app-icon name="building" [size]="14" /> Société
+          </button>
+        </div>
+        <span id="link" title="état du flux" [class]="linkClass()"><i></i>{{ linkLabel() }}</span>
+      </div>
     </header>
 
     @if (adding() || notice()) {
@@ -89,18 +104,29 @@ type NoticeKind = 'ok' | 'err' | 'busy' | '';
 
     <div id="shell">
       <nav id="sidebar">
+        <span class="sb-section">Voir</span>
         <button type="button" [class.on]="view() === 'village'" (click)="view.set('village')">
-          <span class="sb-icon">🏘</span><span class="sb-label">Village</span>
+          <app-icon class="sb-icon" name="village" /><span class="sb-label">Village</span>
         </button>
         <button type="button" [class.on]="view() === 'list'" (click)="view.set('list')">
-          <span class="sb-icon">▤</span><span class="sb-label">Liste</span>
+          <app-icon class="sb-icon" name="list" /><span class="sb-label">Liste</span>
+          @if (memberCount()) { <span class="sb-count">{{ memberCount() }}</span> }
         </button>
+        <span class="sb-section">Bibliothèque</span>
         <button type="button" [class.on]="view() === 'agents'" (click)="view.set('agents')">
-          <span class="sb-icon">👥</span><span class="sb-label">Sous-agents</span>
+          <app-icon class="sb-icon" name="agents" /><span class="sb-label">Sous-agents</span>
         </button>
         <button type="button" [class.on]="view() === 'skills'" (click)="view.set('skills')">
-          <span class="sb-icon">📘</span><span class="sb-label">Skills</span>
+          <app-icon class="sb-icon" name="skills" /><span class="sb-label">Skills</span>
         </button>
+        <div class="sb-foot">
+          @for (s of societies(); track s.id) {
+            <button type="button" class="sb-soc" [class.on]="view() === 'village' && selected() === s.id" (click)="view.set('village'); selected.set(s.id)">
+              <i class="sb-soc-mark"></i><span class="sb-label">{{ s.name }}</span>
+              <span class="sb-count">{{ s.projects.length }}</span>
+            </button>
+          }
+        </div>
       </nav>
 
       @if (view() === 'agents') {
@@ -229,20 +255,23 @@ export class App {
         return 'hors ligne';
     }
   });
+  readonly memberCount = computed(() => this.societies().reduce((n, s) => n + s.managers.length, 0));
+
   readonly linkClass = computed(() => (this.village.link() === 'online' ? 'on' : ''));
 
   readonly pills = computed(() => {
     const c = this.village.world().counts;
     return [
-      { label: 'au travail', n: c.working, alarm: false },
-      { label: 'bloqués', n: c.blocked, alarm: true },
-      { label: 'terminés', n: c.done, alarm: false },
-      { label: 'inactifs', n: c.idle, alarm: false },
-      { label: 'total', n: c.total, alarm: false },
+      { label: 'au travail', kind: 'working', n: c.working + (c.thinking ?? 0), alarm: false },
+      { label: 'bloqués', kind: 'blocked', n: c.blocked, alarm: true },
+      { label: 'terminés', kind: 'done', n: c.done, alarm: false },
+      { label: 'en attente', kind: 'idle', n: c.idle, alarm: false },
+      { label: 'arrêtés', kind: 'orphan', n: c.orphan ?? 0, alarm: false },
+      { label: 'agents', kind: 'total', n: c.total, alarm: false },
     ].map((p) => ({
       ...p,
       alarm: p.alarm && p.n > 0,
-      hidden: !p.n && p.label !== 'total',
+      hidden: !p.n && p.kind !== 'total',
     }));
   });
 

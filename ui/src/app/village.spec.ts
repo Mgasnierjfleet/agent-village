@@ -164,9 +164,9 @@ describe('la réconciliation du village', () => {
     );
     fixture.detectChanges();
 
-    const cards = fixture.nativeElement.querySelectorAll('.worktree');
+    const cards = fixture.nativeElement.querySelectorAll('.ls-mission');
     expect(cards.length).toBe(2);
-    const branches = [...fixture.nativeElement.querySelectorAll('.wt-branch')].map((e: Element) =>
+    const branches = [...fixture.nativeElement.querySelectorAll('.ls-branch')].map((e: Element) =>
       e.textContent?.trim(),
     );
     expect(branches).toEqual(['village/auth', 'village/paiement']);
@@ -175,7 +175,7 @@ describe('la réconciliation du village', () => {
   it('une société sans membre affiche zéro mission', () => {
     fixture.componentRef.setInput('society', society([]));
     fixture.detectChanges();
-    expect(fixture.nativeElement.querySelectorAll('.worktree').length).toBe(0);
+    expect(fixture.nativeElement.querySelectorAll('.ls-mission').length).toBe(0);
   });
 
   /*
@@ -193,8 +193,8 @@ describe('la réconciliation du village', () => {
     );
     fixture.detectChanges();
 
-    expect(fixture.nativeElement.querySelectorAll('.worktree').length).toBe(1);
-    expect(fixture.nativeElement.querySelectorAll('.team').length).toBe(3);
+    expect(fixture.nativeElement.querySelectorAll('.ls-mission').length).toBe(1);
+    expect(fixture.nativeElement.querySelectorAll('.ls-member').length).toBe(3);
   });
 
   it('le niveau worktree ne casse pas la réutilisation des noeuds', () => {
@@ -226,7 +226,7 @@ describe('la réconciliation du village', () => {
     );
     fixture.detectChanges();
 
-    const cards = fixture.nativeElement.querySelectorAll('.worktree');
+    const cards = fixture.nativeElement.querySelectorAll('.ls-mission');
     expect(cards[0].classList.contains('has-blocked')).toBe(true);
     expect(cards[1].classList.contains('has-blocked')).toBe(false);
   });

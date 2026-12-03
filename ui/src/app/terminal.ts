@@ -28,6 +28,7 @@ import {
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FitAddon } from '@xterm/addon-fit';
 import { Terminal } from '@xterm/xterm';
+import { IconComponent } from './icon';
 import { DiffModalComponent } from './diff-modal';
 import { ManagerAgentsComponent } from './manager-agents';
 import { OpenFolderComponent } from './open-folder';
@@ -47,7 +48,7 @@ const THEME = {
 @Component({
   selector: 'app-terminal',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [DiffModalComponent, ManagerAgentsComponent, OpenFolderComponent, PreviewComponent],
+  imports: [DiffModalComponent, IconComponent, ManagerAgentsComponent, OpenFolderComponent, PreviewComponent],
   host: {
     class: 'term-panel',
     '[hidden]': '!current()',
@@ -83,7 +84,7 @@ const THEME = {
         <app-open-folder [managerId]="id" [path]="path()" />
       }
       <button class="term-diff" type="button" title="ce que ce manager a changé" (click)="openDiff()">
-        diff
+        <app-icon name="diff" [size]="13" /> diff
       </button>
       <button
         class="term-agents"
@@ -91,14 +92,14 @@ const THEME = {
         title="ses sous-agents et ses skills"
         (click)="toggleAgents()"
       >
-        équipe
+        <app-icon name="team" [size]="13" /> équipe
       </button>
       <button class="term-dismiss" type="button" title="supprimer le workspace" (click)="dismiss()">
-        congédier
+        <app-icon name="exit" [size]="13" /> congédier
       </button>
-      <button class="term-stop" type="button" title="arrêter la session" (click)="stop()">stop</button>
+      <button class="term-stop" type="button" title="arrêter la session" (click)="stop()"><app-icon name="stop" [size]="12" /> stop</button>
       <button class="term-close" type="button" title="fermer (la session continue)" (click)="close()">
-        ×
+        <app-icon name="close" [size]="14" />
       </button>
     </header>
     <!--

@@ -703,7 +703,7 @@ export class SocietyPanelComponent {
   }
 }
 
-const STATE_LABEL: Record<string, string> = {
+export const STATE_LABEL: Record<string, string> = {
   working: 'au travail',
   thinking: 'réfléchit',
   idle: 'en attente',

@@ -26,6 +26,7 @@ import {
   viewChild,
 } from '@angular/core';
 import type { Manager, Preview, Society } from './protocol';
+import { LogoComponent } from './icon';
 import {
   type Camera,
   DEFAULT_SCALE,
@@ -66,6 +67,7 @@ const WHEEL_STEP = 1.0015;
 
 @Component({
   selector: 'app-village-canvas',
+  imports: [LogoComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   host: { class: 'village-map' },
   template: `
@@ -99,15 +101,36 @@ const WHEEL_STEP = 1.0015;
     }
 
     @if (!societies().length) {
-      <p class="vm-empty">
-        Aucune société. Ajoute un projet avec « + Projet » pour peupler le village.
-      </p>
+      <div class="vm-empty">
+        <div class="vm-empty-card">
+          <app-logo />
+          <h3>Le village est vide</h3>
+          <p>Ajoute un projet avec <b>+ Projet</b> : il devient un bâtiment, et ses agents viendront y travailler.</p>
+        </div>
+      </div>
     }
 
-    <div class="vm-help">
-      clic-glisser pour te déplacer · molette pour zoomer · clic sur un manager ou un dev pour son
-      terminal · survol pour voir son équipe · clic sur un écran pour lancer le projet, clic droit
-      pour l’éteindre
+    <div class="vm-help" [class.open]="helpOpen()">
+      @if (helpOpen()) {
+        <div class="vm-help-card" (pointerdown)="$event.stopPropagation()">
+          <h4>Se déplacer</h4>
+          <p><kbd>glisser</kbd> déplacer la vue · <kbd>molette</kbd> zoomer</p>
+          <h4>Agir</h4>
+          <p><kbd>clic</kbd> sur un manager ou un dev : son terminal</p>
+          <p><kbd>survol</kbd> : voir son équipe</p>
+          <p><kbd>clic</kbd> sur un écran : lancer le projet · <kbd>clic droit</kbd> : l’éteindre</p>
+          <h4>États</h4>
+          <p class="vm-legend">
+            <span><i data-state="working"></i>au travail</span>
+            <span><i data-state="blocked"></i>bloqué</span>
+            <span><i data-state="done"></i>terminé</span>
+            <span><i data-state="orphan"></i>arrêté</span>
+          </p>
+        </div>
+      }
+      <button type="button" class="vm-help-btn" title="Aide" (pointerdown)="$event.stopPropagation()" (click)="helpOpen.set(!helpOpen())">
+        {{ helpOpen() ? '×' : '?' }}
+      </button>
     </div>
   `,
 })
@@ -129,6 +152,7 @@ export class VillageCanvasComponent implements AfterViewInit, OnDestroy {
 
   /** Screen pixels per world pixel. A signal because the controls show it. */
   readonly scale = signal(DEFAULT_SCALE);
+  readonly helpOpen = signal(false);
   /** 100% is the scale the village was designed at, not an arbitrary 1:1. */
   readonly zoomLabel = computed(() => `${Math.round((this.scale() / DEFAULT_SCALE) * 100)} %`);
   protected readonly min = MIN_SCALE;

@@ -9,6 +9,8 @@
  */
 import { ChangeDetectionStrategy, Component, computed, input, output, signal } from '@angular/core';
 import { CharacterComponent } from './character';
+import { IconComponent } from './icon';
+import { STATE_LABEL } from './society-panel';
 import type { Manager, Renderable, Society, Subagent } from './protocol';
 
 /**
@@ -73,87 +75,113 @@ export function subagentAsRenderable(a: Subagent): Renderable {
 @Component({
   selector: 'app-society',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [CharacterComponent],
+  imports: [CharacterComponent, IconComponent],
   host: {
     class: 'society',
     '[class.has-blocked]': 'hasBlocked()',
   },
   template: `
-    <header>
-      <h2>{{ society().name }}</h2>
-      <span class="meta">{{ meta() }}</span>
-      <button class="soc-hire" type="button" title="embaucher un manager" [disabled]="!society().projects.length" (click)="toggleHire()">
-        + manager
+    <header class="ls-head">
+      <div class="ls-id">
+        <h2>{{ society().name }}</h2>
+        <div class="ls-projects">
+          @for (p of society().projects; track p.id) {
+            <span class="ls-project" [title]="p.repoPath"><app-icon name="building" [size]="12" />{{ p.name }}</span>
+          } @empty {
+            <span class="ls-dim">aucun projet</span>
+          }
+        </div>
+      </div>
+      <span class="ls-stat"><b>{{ worktrees().length }}</b> mission{{ worktrees().length > 1 ? 's' : '' }}</span>
+      <span class="ls-stat"><b>{{ society().managers.length }}</b> agent{{ society().managers.length > 1 ? 's' : '' }}</span>
+      <button class="ls-btn primary" type="button" [class.on]="hiring()" [disabled]="!society().projects.length" (click)="toggleHire()">
+        <app-icon name="plus" [size]="14" /> Nouvelle mission
       </button>
-      <button class="soc-remove" type="button" title="retirer du village" (click)="remove.emit()">
-        ×
+      <button class="ls-icon" type="button" title="Retirer la société du village" (click)="remove.emit()">
+        <app-icon name="close" [size]="14" />
       </button>
     </header>
 
     @if (hiring()) {
-      <form class="hire" (submit)="submitHire($event)">
+      <form class="ls-hire" (submit)="submitHire($event)">
         <input
           #missionInput
           type="text"
           autocomplete="off"
-          placeholder="Quelle mission ?"
+          placeholder="Quelle mission ? ex. « Ajouter la connexion Google »"
           [disabled]="busy()"
         />
-        <button type="submit" [disabled]="busy() || !chosenProjects().size">{{ busy() ? 'préparation…' : 'Embaucher' }}</button>
-
-        <div class="hire-agents">
-          <span class="hire-agents-label">Projets de la mission :</span>
+        <div class="ls-hire-row">
+          <span class="ls-label">Projets</span>
           @for (p of society().projects; track p.id) {
-            <label>
-              <input type="checkbox" [checked]="chosenProjects().has(p.id)" (change)="toggleProject(p.id)" />
-              <span>{{ p.name }}</span>
-            </label>
+            <button type="button" class="ls-toggle" [class.on]="chosenProjects().has(p.id)" (click)="toggleProject(p.id)">
+              {{ p.name }}
+            </button>
           }
         </div>
-
         <!-- Copied into the workspace before the session starts, or the
              manager boots without ever seeing them. -->
         @if (agents().length) {
-          <div class="hire-agents">
-            <span class="hire-agents-label">Sous-agents à lui donner :</span>
+          <div class="ls-hire-row">
+            <span class="ls-label">Sous-agents</span>
             @for (a of agents(); track a) {
-              <label>
-                <input type="checkbox" [checked]="chosen().has(a)" (change)="toggleAgent(a)" />
-                <span>{{ a }}</span>
-              </label>
+              <button type="button" class="ls-toggle" [class.on]="chosen().has(a)" (click)="toggleAgent(a)">{{ a }}</button>
             }
           </div>
         }
+        <div class="ls-hire-row end">
+          <button type="button" class="ls-btn" (click)="hiring.set(false)">Annuler</button>
+          <button type="submit" class="ls-btn primary" [disabled]="busy() || !chosenProjects().size">
+            {{ busy() ? 'Préparation…' : 'Lancer la mission' }}
+          </button>
+        </div>
       </form>
     }
 
-    <div class="worktrees">
+    <div class="ls-missions">
       @for (w of worktrees(); track w.key) {
-        <section class="worktree" [class.has-blocked]="w.blocked">
-          <header class="wt-head">
-            <span class="wt-title">{{ w.title }}</span>
-            <span class="wt-branch" [title]="w.path ?? ''">{{ w.branch }}</span>
-            <span class="wt-count">{{ w.agentCount }} agent{{ w.agentCount > 1 ? 's' : '' }}</span>
+        <article class="ls-mission" [class.has-blocked]="w.blocked">
+          <header>
+            <h3 [title]="w.title">{{ w.title || 'Mission sans titre' }}</h3>
+            <span class="ls-branch" [title]="w.path ?? ''"><app-icon name="branch" [size]="12" />{{ w.branch }}</span>
           </header>
 
-          @for (m of w.managers; track m.id) {
-            <div class="team">
-              <div class="team-mgr">
-                <app-character
-                  [agent]="renderManager(m)"
-                  [big]="true"
-                  [clickable]="m.driveable"
-                  (click)="managerClick.emit(m)"
-                />
-              </div>
-              <div class="team-subs">
-                @for (a of m.subagents; track a.id) {
-                  <app-character [agent]="renderSubagent(a)" />
-                }
-              </div>
-            </div>
+          <ul class="ls-members">
+            @for (m of w.managers; track m.id) {
+              <li class="ls-member" [class.clickable]="m.driveable" [attr.data-state]="m.state" (click)="m.driveable && managerClick.emit(m)">
+                <app-character [agent]="renderManager(m)" [clickable]="m.driveable" />
+                <div class="ls-who">
+                  <span class="ls-name">
+                    <span class="ls-role" [attr.data-role]="m.role">{{ m.role === 'dev' ? 'dev' : 'manager' }}</span>
+                    {{ m.role === 'dev' ? (m.projectName ?? m.folder) : 'coordination' }}
+                  </span>
+                  <span class="ls-action" [title]="m.blocker?.label ?? m.action ?? ''">
+                    {{ m.blocker?.label ?? m.action ?? m.lastText ?? '—' }}
+                  </span>
+                  @if (m.subagents.length) {
+                    <span class="ls-subs">
+                      @for (a of m.subagents; track a.id) {
+                        <span class="ls-sub" [attr.data-state]="a.state" [title]="a.action ?? ''"><i></i>{{ a.name }}</span>
+                      }
+                    </span>
+                  }
+                </div>
+                <span class="ls-state" [attr.data-state]="m.state"><i></i>{{ stateLabel(m.state) }}</span>
+              </li>
+            }
+          </ul>
+        </article>
+      } @empty {
+        <div class="ls-empty">
+          <p>Aucune mission en cours.</p>
+          @if (society().projects.length) {
+            <button class="ls-btn primary" type="button" (click)="hiring.set(true)">
+              <app-icon name="plus" [size]="14" /> Lancer une mission
+            </button>
+          } @else {
+            <p class="ls-dim">Ajoute d’abord un projet avec « + Projet ».</p>
           }
-        </section>
+        </div>
       }
     </div>
   `,
@@ -173,6 +201,7 @@ export class SocietyComponent {
   readonly chosenProjects = signal<Set<string>>(new Set());
 
   readonly renderManager = managerAsRenderable;
+  stateLabel = (state: string): string => STATE_LABEL[state] ?? state;
   readonly renderSubagent = subagentAsRenderable;
 
   /**

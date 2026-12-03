@@ -9,6 +9,7 @@
 import { ChangeDetectionStrategy, Component, OnInit, computed, inject, signal } from '@angular/core';
 import type { AgentListReply, AgentTemplate, Reply, Project } from './protocol';
 import { VillageService } from './village.service';
+import { IconComponent } from './icon';
 
 const MODELS = ['', 'haiku', 'sonnet', 'opus'];
 const COLORS = ['', 'blue', 'green', 'orange', 'purple', 'pink', 'cyan', 'red', 'yellow'];
@@ -18,12 +19,13 @@ const EMPTY: AgentTemplate = { name: '', description: '', model: 'sonnet', color
 @Component({
   selector: 'app-agents-view',
   changeDetection: ChangeDetectionStrategy.OnPush,
+  imports: [IconComponent],
   host: { class: 'agents-view' },
   template: `
     <aside class="ag-list">
       <header>
         <h2>Modèles</h2>
-        <button class="ag-new" type="button" (click)="startNew()">+ nouveau</button>
+        <button class="ag-new" type="button" (click)="startNew()"><app-icon name="plus" [size]="13" /> Nouveau</button>
       </header>
 
       @if (!templates().length) {
@@ -51,7 +53,7 @@ const EMPTY: AgentTemplate = { name: '', description: '', model: 'sonnet', color
           <p class="ag-note">Ajoute d’abord un projet.</p>
         }
         @for (p of projects(); track p.id) {
-          <button type="button" class="ag-imp-soc" [title]="p.repoPath" (click)="discover(p)">{{ p.name }}</button>
+          <button type="button" class="ag-imp-soc" [title]="p.repoPath" (click)="discover(p)"><app-icon name="folder" [size]="13" />{{ p.name }}</button>
         }
         @if (discovered().length) {
           <p class="ag-note">{{ discoveredFrom() }} — {{ discovered().length }} trouvé(s) :</p>
@@ -70,7 +72,13 @@ const EMPTY: AgentTemplate = { name: '', description: '', model: 'sonnet', color
 
     <section class="ag-editor">
       @if (!editing()) {
-        <p class="ag-note">Choisis un modèle à gauche, ou crées-en un.</p>
+        <div class="ag-empty">
+          <span class="ag-empty-icon"><app-icon name="agents" [size]="28" /></span>
+          <h3>Sous-agents</h3>
+          <p>Un sous-agent est un spécialiste qu’un manager ou un dev peut appeler : relecteur, testeur, expert d’un domaine. Ses instructions sont un fichier <code>.claude/agents/*.md</code>.</p>
+          <p class="ag-empty-hint">Choisis un modèle dans la liste, crées-en un, ou importe ceux d’un projet.</p>
+          <button type="button" class="ag-empty-go" (click)="startNew()"><app-icon name="plus" [size]="14" /> Créer un modèle</button>
+        </div>
       } @else {
         <form (submit)="save($event)">
           <div class="ag-row">

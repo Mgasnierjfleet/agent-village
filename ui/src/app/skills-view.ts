@@ -13,18 +13,20 @@
 import { ChangeDetectionStrategy, Component, OnInit, computed, inject, signal } from '@angular/core';
 import type { Reply, SkillTemplate, SkillListReply, Project } from './protocol';
 import { VillageService } from './village.service';
+import { IconComponent } from './icon';
 
 const EMPTY: SkillTemplate = { name: '', description: '', allowedTools: '', body: '' };
 
 @Component({
   selector: 'app-skills-view',
   changeDetection: ChangeDetectionStrategy.OnPush,
+  imports: [IconComponent],
   host: { class: 'agents-view' },
   template: `
     <aside class="ag-list">
       <header>
         <h2>Skills</h2>
-        <button class="ag-new" type="button" (click)="startNew()">+ nouveau</button>
+        <button class="ag-new" type="button" (click)="startNew()"><app-icon name="plus" [size]="13" /> Nouveau</button>
       </header>
 
       @if (!skills().length) {
@@ -48,7 +50,7 @@ const EMPTY: SkillTemplate = { name: '', description: '', allowedTools: '', body
       <!-- Projects that use skills have usually written good ones already. -->
       <section class="ag-import">
         <h3>Importer mes skills Claude</h3>
-        <button type="button" class="ag-imp-soc" title="~/.claude/skills" (click)="discoverUser()">
+        <button type="button" class="ag-imp-soc" title="~/.claude/skills" (click)="discoverUser()"><app-icon name="skills" [size]="13" />
           Mes skills (~/.claude/skills)
         </button>
         <h3>Importer depuis un projet</h3>
@@ -56,7 +58,7 @@ const EMPTY: SkillTemplate = { name: '', description: '', allowedTools: '', body
           <p class="ag-note">Ajoute d’abord un projet.</p>
         }
         @for (p of projects(); track p.id) {
-          <button type="button" class="ag-imp-soc" [title]="p.repoPath" (click)="discover(p)">{{ p.name }}</button>
+          <button type="button" class="ag-imp-soc" [title]="p.repoPath" (click)="discover(p)"><app-icon name="folder" [size]="13" />{{ p.name }}</button>
         }
         @if (discovered().length) {
           <p class="ag-note">{{ discoveredFrom() }} — {{ discovered().length }} trouvé(s) :</p>
@@ -75,7 +77,13 @@ const EMPTY: SkillTemplate = { name: '', description: '', allowedTools: '', body
 
     <section class="ag-editor">
       @if (!editing()) {
-        <p class="ag-note">Choisis un skill à gauche, ou crées-en un.</p>
+        <div class="ag-empty">
+          <span class="ag-empty-icon"><app-icon name="skills" [size]="28" /></span>
+          <h3>Skills</h3>
+          <p>Un skill est une procédure réutilisable que Claude charge quand la tâche s’y prête. C’est un dossier <code>.claude/skills/&lt;nom&gt;/SKILL.md</code>.</p>
+          <p class="ag-empty-hint">Choisis un skill dans la liste, crées-en un, ou importe ceux d’un projet.</p>
+          <button type="button" class="ag-empty-go" (click)="startNew()"><app-icon name="plus" [size]="14" /> Créer un skill</button>
+        </div>
       } @else {
         <form (submit)="save($event)">
           <div class="ag-row">
