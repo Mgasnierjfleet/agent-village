@@ -42,6 +42,7 @@ const SCHEMA = `
 CREATE TABLE IF NOT EXISTS societies (
   id            TEXT PRIMARY KEY,
   name          TEXT NOT NULL,
+  rules         TEXT NOT NULL DEFAULT '',
   created_at    INTEGER NOT NULL
 );
 
@@ -53,6 +54,7 @@ CREATE TABLE IF NOT EXISTS projects (
   repo_path      TEXT NOT NULL UNIQUE,
   origin         TEXT,
   default_branch TEXT NOT NULL,
+  rules          TEXT NOT NULL DEFAULT '',
   created_at     INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS projects_by_society ON projects(society_id);
@@ -265,6 +267,7 @@ export function openDb(file = path.join(HOME, 'village.db')) {
 	db.exec('PRAGMA foreign_keys = ON');
 	const migration = migrateLegacy(db);
 	db.exec(SCHEMA);
+	addMissingColumns(db);
 
 	/**
 	 * Fold the write-ahead log back into the database after every mutation.
@@ -307,6 +310,11 @@ export function openDb(file = path.join(HOME, 'village.db')) {
 			flush();
 			return id;
 		},
+		/** The procedures every agent of this society follows (free text). */
+		setSocietyRules(id, rules) {
+			db.prepare('UPDATE societies SET rules = ? WHERE id = ?').run(String(rules ?? ''), id);
+			flush();
+		},
 		renameSociety(id, name) {
 			db.prepare('UPDATE societies SET name = ? WHERE id = ?').run(String(name), id);
 			flush();
@@ -343,6 +351,11 @@ export function openDb(file = path.join(HOME, 'village.db')) {
 		},
 		removeProject(id) {
 			db.prepare('DELETE FROM projects WHERE id = ?').run(id);
+			flush();
+		},
+		/** The procedures this project's devs follow, on top of the society's. */
+		setProjectRules(id, rules) {
+			db.prepare('UPDATE projects SET rules = ? WHERE id = ?').run(String(rules ?? ''), id);
 			flush();
 		},
 		moveProject(id, societyId) {
@@ -516,7 +529,22 @@ export function openDb(file = path.join(HOME, 'village.db')) {
 	};
 }
 
-const rowToSociety = (r) => ({ id: r.id, name: r.name, createdAt: r.created_at });
+const rowToSociety = (r) => ({ id: r.id, name: r.name, rules: r.rules ?? '', createdAt: r.created_at });
+
+/**
+ * Columns added after a table first shipped. CREATE TABLE IF NOT EXISTS
+ * leaves an existing table alone, so each one is added here when missing.
+ */
+function addMissingColumns(db) {
+	const added = [
+		['societies', 'rules', "TEXT NOT NULL DEFAULT ''"],
+		['projects', 'rules', "TEXT NOT NULL DEFAULT ''"],
+	];
+	for (const [table, col, type] of added) {
+		const has = db.prepare(`PRAGMA table_info(${table})`).all().some((c) => c.name === col);
+		if (!has) db.exec(`ALTER TABLE ${table} ADD COLUMN ${col} ${type}`);
+	}
+}
 
 const rowToProject = (r) => ({
 	id: r.id,
@@ -525,6 +553,7 @@ const rowToProject = (r) => ({
 	repoPath: r.repo_path,
 	origin: r.origin,
 	defaultBranch: r.default_branch,
+	rules: r.rules ?? '',
 	createdAt: r.created_at,
 });
 

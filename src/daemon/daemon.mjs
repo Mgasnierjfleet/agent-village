@@ -72,6 +72,8 @@ import {
 export const DEFAULT_PORT = 7787;
 const PID_FILE = path.join(HOME, 'daemon.pid');
 const TICK_MS = 1_000;
+/** Procedures go into every agent's system prompt: refused past this, never cut. */
+const RULES_MAX = 100_000;
 
 function isAlive(pid) {
 	try {
@@ -442,6 +444,18 @@ async function handleMessage(msg, { db, root, ptys, pool, reaper, previews, port
 				if (!projectOf(msg.projectId)) return { ok: false, error: 'projet inconnu' };
 				db.setProjectSkills(msg.projectId, msg.names ?? []);
 				return { ok: true, names: db.projectSkills(msg.projectId) };
+			}
+			case 'society:setRules': {
+				if (!societyOf(msg.societyId)) return { ok: false, error: 'société inconnue' };
+				if (String(msg.rules ?? '').length > RULES_MAX) return { ok: false, error: 'procédures trop longues (100 000 caractères max)' };
+				db.setSocietyRules(msg.societyId, String(msg.rules ?? ''));
+				return { ok: true, rules: db.society(msg.societyId).rules };
+			}
+			case 'project:setRules': {
+				if (!projectOf(msg.projectId)) return { ok: false, error: 'projet inconnu' };
+				if (String(msg.rules ?? '').length > RULES_MAX) return { ok: false, error: 'procédures trop longues (100 000 caractères max)' };
+				db.setProjectRules(msg.projectId, String(msg.rules ?? ''));
+				return { ok: true, rules: db.project(msg.projectId).rules };
 			}
 			case 'society:setAgents': {
 				if (!societyOf(msg.societyId)) return { ok: false, error: 'société inconnue' };

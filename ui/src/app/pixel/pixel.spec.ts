@@ -137,7 +137,7 @@ function subagent(id: string): Subagent {
 }
 
 function project(id: string): Project {
-  return { id, name: id, repoPath: `C:/Projets/${id}`, origin: null, defaultBranch: 'main', agents: [], skills: [] };
+  return { id, name: id, repoPath: `C:/Projets/${id}`, origin: null, defaultBranch: 'main', rules: '', agents: [], skills: [] };
 }
 
 /** A member. `projectId` null makes a coordinating manager. */

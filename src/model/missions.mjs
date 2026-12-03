@@ -104,6 +104,25 @@ export function missionGuide({ mission, society, projects }) {
 	return lines.join('\n');
 }
 
+/**
+ * The procedures an agent must follow, as a block of its system prompt.
+ *
+ * Given by `--append-system-prompt` rather than the CLAUDE.md: they are
+ * rules, not facts, and project rules are scoped — a dev follows its own
+ * project's, not its neighbours'. The manager gets every project's, since it
+ * is the one checking the work against them.
+ */
+export function rulesBlock({ society, projects = [] }) {
+	const out = [];
+	const own = String(society?.rules ?? '').trim();
+	if (own) out.push(`PROCÉDURES DE LA SOCIÉTÉ « ${society.name} » (à respecter strictement) :`, own);
+	for (const p of projects) {
+		const r = String(p?.rules ?? '').trim();
+		if (r) out.push(`PROCÉDURES DU PROJET « ${p.name} »${p.folder ? ` (${p.folder}/)` : ''} (à respecter strictement) :`, r);
+	}
+	return out.length ? ['', ...out].join('\n') : '';
+}
+
 export function managerPrompt({ mission, society, projects }) {
 	return [
 		`Tu es le MANAGER de la mission « ${mission.text} » dans la société « ${society?.name ?? '?'} ».`,
@@ -113,17 +132,30 @@ export function managerPrompt({ mission, society, projects }) {
 		'Tu peux aussi faire entrer dans la mission un projet de la société qui n’y est pas encore : list_projects les montre tous, et hire_dev sur l’un d’eux crée son dossier.',
 		'Les devs te préviennent automatiquement : des messages « [dev <dossier>] terminé : … » ou « [dev <dossier>] bloqué : … » arrivent dans ta conversation. Ne fais pas d’attente active ; termine ton tour quand tu attends leurs retours. devs_status fait le point à la demande.',
 		'Quand tout est fini, fais un résumé par projet de ce qui a été changé et de ce qui reste à vérifier. Ne pousse rien et n’ouvre pas de PR sans que l’utilisateur le demande.',
-	].join('\n');
+		rulesBlock({ society, projects }) &&
+			'Les procédures ci-dessous s’appliquent à toute la mission : transmets-les aux devs quand c’est utile et vérifie que leur travail les respecte.',
+		rulesBlock({ society, projects }),
+	]
+		.filter(Boolean)
+		.join('\n');
 }
 
-export function devPrompt({ mission, project, folder }) {
+export function devPrompt({ mission, project, folder, society = null }) {
 	return [
 		`Tu es le DEV du projet « ${project.name} » (dossier ${folder}/) dans la mission « ${mission.text} ».`,
 		'Tu travailles uniquement dans ton dossier courant. Les dossiers voisins sont les autres projets de la mission : ne les modifie pas.',
 		'Un manager coordonne la mission : ses messages commencent par « [manager] ». L’utilisateur peut aussi te parler directement.',
 		'Quand tu as fini une tâche, termine ton tour par un court résumé de ce que tu as changé : il est transmis au manager.',
 		'Ne pousse rien sur le remote sans que l’utilisateur le demande.',
-	].join('\n');
+		rulesBlock({ society, projects: [{ ...project, folder }] }),
+	]
+		.filter(Boolean)
+		.join('\n');
+}
+
+/** A legacy manager codes in its one project: it follows both sets of rules. */
+export function legacyPrompt({ society, projects }) {
+	return rulesBlock({ society, projects }).trim();
 }
 
 /** Where every project of a mission sits, with the facts the prompts need. */
@@ -186,13 +218,17 @@ export function writeMcpConfig(mission, { port }) {
  */
 export function roleArgs(db, member, { port } = {}) {
 	const mission = db.mission(member.missionId);
-	if (!mission || mission.legacy) return [];
+	if (!mission) return [];
 	const society = db.society(mission.societyId);
+	if (mission.legacy) {
+		const prompt = legacyPrompt({ society, projects: missionProjectsDetailed(db, mission) });
+		return prompt ? ['--append-system-prompt', prompt] : [];
+	}
 	if (member.role === 'dev') {
 		const project = db.project(member.projectId);
 		const mp = db.missionProjects(mission.id).find((x) => x.projectId === member.projectId);
 		if (!project || !mp) return [];
-		return ['--append-system-prompt', devPrompt({ mission, project, folder: mp.folder })];
+		return ['--append-system-prompt', devPrompt({ mission, project, folder: mp.folder, society })];
 	}
 	const config = writeMcpConfig(mission, { port });
 	return [

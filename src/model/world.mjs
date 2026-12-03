@@ -93,6 +93,7 @@ export function buildWorld({
 				repoPath: p.repoPath,
 				origin: p.origin,
 				defaultBranch: p.defaultBranch,
+				rules: p.rules ?? '',
 				// What this project's devs are hired with.
 				agents: db.projectAgents(p.id),
 				skills: db.projectSkills(p.id),
@@ -118,6 +119,7 @@ export function buildWorld({
 			const entry = {
 				id: s.id,
 				name: s.name,
+				rules: s.rules ?? '',
 				managed: true,
 				// The templates this society's MANAGERS are hired with, so the hire
 				// form offers a short list rather than the whole library.

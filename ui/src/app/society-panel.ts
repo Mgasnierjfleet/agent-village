@@ -39,212 +39,326 @@ type SelectionTarget = string;
   imports: [OpenFolderComponent, PreviewComponent],
   host: { class: 'sp-panel' },
   template: `
-    <header>
-      <span class="sp-kicker">Société sélectionnée</span>
-      <h2>{{ society().name }}</h2>
-      <button type="button" class="sp-edit" title="renommer la société" (click)="rename()">renommer</button>
-      <span class="sp-branch">{{ society().projects.length }} projet(s) · {{ society().missions.length }} mission(s)</span>
-      <button class="sp-close" type="button" title="fermer ce panneau" (click)="close.emit()">
-        ✕ Fermer
-      </button>
+    <header class="so-head">
+      <div class="so-title">
+        @if (renaming()) {
+          <input
+            #nameInput
+            class="so-name-input"
+            [value]="society().name"
+            (keydown.enter)="saveName(nameInput.value)"
+            (keydown.escape)="renaming.set(false)"
+            (blur)="saveName(nameInput.value)"
+            autofocus
+          />
+        } @else {
+          <h2 title="Cliquer pour renommer" (click)="renaming.set(true)">{{ society().name }}</h2>
+        }
+        <p class="so-sub">
+          {{ plural(society().projects.length, 'projet') }} · {{ plural(society().missions.length, 'mission') }}
+        </p>
+      </div>
+      <button class="so-close" type="button" title="Fermer" (click)="close.emit()">✕</button>
     </header>
 
-    <!-- ------------------------------------------------------- projects -->
-    <section class="sp-projects">
-      <h3>Projets</h3>
-      @if (!society().projects.length) {
-        <p class="sp-note">Aucun projet. Ajoute un dépôt ci-dessous : chaque projet est un bâtiment du quartier.</p>
+    <nav class="so-tabs" role="tablist">
+      @for (t of tabs; track t.id) {
+        <button
+          type="button"
+          role="tab"
+          [class.on]="tab() === t.id"
+          [attr.aria-selected]="tab() === t.id"
+          (click)="openTab(t.id)"
+        >
+          {{ t.label }}
+          @if (t.id === 'missions' && society().missions.length) { <span class="so-count">{{ society().missions.length }}</span> }
+          @if (t.id === 'projects') { <span class="so-count">{{ society().projects.length }}</span> }
+        </button>
       }
-      @for (p of society().projects; track p.id) {
-        <div class="sp-project">
-          <div class="sp-project-head">
-            <b>{{ p.name }}</b>
-            <span class="sp-branch">{{ p.defaultBranch }}</span>
-            <button type="button" class="sp-edit" title="sous-agents et skills de ses devs" (click)="editFor(p.id)">équipe</button>
-            @if (otherSocieties().length) {
-              <select class="sp-move" title="déplacer vers une autre société" (change)="move(p, $event)">
-                <option value="">déplacer…</option>
-                @for (o of otherSocieties(); track o.id) {
-                  <option [value]="o.id">→ {{ o.name }}</option>
+    </nav>
+
+    <div class="so-body">
+      <!-- ===================================================== missions -->
+      @if (tab() === 'missions') {
+        @if (!society().projects.length) {
+          <div class="so-empty">
+            <p>Cette société n’a encore aucun projet.</p>
+            <button type="button" class="so-btn primary" (click)="tab.set('projects')">Ajouter un projet</button>
+          </div>
+        } @else {
+          @if (!composing()) {
+            <button type="button" class="so-btn primary block" (click)="composing.set(true)">＋ Nouvelle mission</button>
+          } @else {
+            <form class="so-card so-compose" (submit)="submit($event)">
+              <label class="so-label" for="so-mission">Que doit faire l’équipe ?</label>
+              <textarea
+                id="so-mission"
+                rows="3"
+                placeholder="Ex. : ajouter la connexion Google côté front et back"
+                [value]="missionText()"
+                (input)="missionText.set($any($event.target).value)"
+                [disabled]="busy()"
+              ></textarea>
+
+              <span class="so-label">Projets concernés</span>
+              <div class="so-toggles">
+                @for (p of society().projects; track p.id) {
+                  <button
+                    type="button"
+                    class="so-toggle"
+                    [class.on]="chosenProjects().has(p.id)"
+                    [attr.aria-pressed]="chosenProjects().has(p.id)"
+                    (click)="toggleProject(p.id)"
+                  >
+                    <span class="so-check">{{ chosenProjects().has(p.id) ? '✓' : '' }}</span>{{ p.name }}
+                  </button>
                 }
-              </select>
-            }
-            <button type="button" class="sp-x" title="retirer ce projet du village" (click)="removeProject(p)">×</button>
-          </div>
-          <p class="sp-path">{{ p.repoPath }}</p>
-          @if (p.agents.length || p.skills.length) {
-            <div>
-              @for (n of p.agents; track n) { <span class="sp-chip">{{ n }}</span> }
-              @for (n of p.skills; track n) { <span class="sp-chip sp-chip-skill">{{ n }}</span> }
-            </div>
-          }
-          <div class="sp-project-tools">
-            <app-preview [projectId]="p.id" />
-            <app-open-folder [projectId]="p.id" [path]="p.repoPath" />
-          </div>
-        </div>
-      }
+              </div>
 
-      <form class="sp-add" (submit)="addProject($event)">
-        <input
-          #addInput
-          type="text"
-          autocomplete="off"
-          spellcheck="false"
-          placeholder="/chemin/du/projet   ou   https://…/repo.git"
-          [disabled]="adding()"
-        />
-        <button type="button" class="secondary" [disabled]="adding()" (click)="pick(addInput)">Parcourir…</button>
-        <button type="submit" [disabled]="adding()">{{ adding() ? '…' : 'Ajouter' }}</button>
-      </form>
-    </section>
-
-    <!-- --------------------------------------------------------- hiring -->
-    <section class="sp-hire">
-      <h3>Embaucher un manager</h3>
-      <form (submit)="submit($event)">
-        <input type="text" autocomplete="off" placeholder="Quelle mission ?" [disabled]="busy()" />
-        <button type="submit" [disabled]="busy() || !chosenProjects().size">
-          {{ busy() ? 'préparation…' : 'Embaucher' }}
-        </button>
-      </form>
-
-      <div class="sp-pick">
-        <span class="sp-pick-label">Projets de la mission (au moins un) :</span>
-        @for (p of society().projects; track p.id) {
-          <label>
-            <input type="checkbox" [checked]="chosenProjects().has(p.id)" (change)="toggleProject(p.id)" />
-            <span>{{ p.name }}</span>
-          </label>
-        }
-        @if (!society().projects.length) { <span class="sp-note">ajoute d’abord un projet</span> }
-      </div>
-
-      @if (assignedAgents().length) {
-        <div class="sp-pick">
-          <span class="sp-pick-label">Sous-agents du manager :</span>
-          @for (name of assignedAgents(); track name) {
-            <label>
-              <input type="checkbox" [checked]="chosen().has(name)" (change)="toggleChosen(name)" />
-              <span>{{ name }}</span>
-            </label>
-          }
-        </div>
-      }
-      @if (assignedSkills().length) {
-        <div class="sp-pick">
-          <span class="sp-pick-label">Skills du manager :</span>
-          @for (name of assignedSkills(); track name) {
-            <label>
-              <input type="checkbox" [checked]="chosenSkills().has(name)" (change)="toggleChosenSkill(name)" />
-              <span>{{ name }}</span>
-            </label>
-          }
-        </div>
-      }
-      <p class="sp-note">
-        Le manager coordonne depuis un dossier qui contient un worktree par projet choisi, tous sur la
-        même branche. Il embauche lui-même un dev par projet ; tu peux aussi en ajouter ci-dessous.
-      </p>
-    </section>
-
-    <!-- ------------------------------------------------------- missions -->
-    @if (society().missions.length) {
-      <section class="sp-missions">
-        <h3>Missions</h3>
-        @for (m of society().missions; track m.id) {
-          <div class="sp-mission">
-            <div class="sp-mission-head">
-              <b>{{ m.text }}</b>
-              <span class="sp-branch">{{ m.branch }}</span>
-            </div>
-            <div class="sp-members">
-              @for (mem of membersOf(m); track mem.id) {
-                <button type="button" class="sp-member" [class.blocked]="!!mem.blocker" (click)="memberClick.emit(mem)">
-                  <span class="sp-role">{{ mem.role === 'dev' ? 'dev ' + (mem.folder ?? mem.projectName) : 'manager' }}</span>
-                  <span class="sp-state">{{ mem.state }}</span>
-                </button>
-              }
-              @if (!membersOf(m).length) { <span class="sp-note">plus personne</span> }
-            </div>
-            @if (!m.legacy && devCandidates(m).length) {
-              <form class="sp-dev" (submit)="hireDev(m, $event)">
-                <select name="project">
-                  @for (p of devCandidates(m); track p.id) {
-                    <option [value]="p.id">dev {{ p.name }}{{ inMission(m, p.id) ? '' : ' (nouveau dans la mission)' }}</option>
+              @if (assignedAgents().length || assignedSkills().length) {
+                <details class="so-more">
+                  <summary>Outils du manager ({{ chosen().size + chosenSkills().size }})</summary>
+                  @for (name of assignedAgents(); track name) {
+                    <label class="so-line">
+                      <input type="checkbox" [checked]="chosen().has(name)" (change)="toggleChosen(name)" />
+                      <span>{{ name }}</span><span class="so-tag">sous-agent</span>
+                    </label>
                   }
-                </select>
-                <input name="task" type="text" autocomplete="off" placeholder="tâche (facultatif)" />
-                <button type="submit">+ dev</button>
-              </form>
-            }
-            @if (m.legacy) {
-              <p class="sp-note">Mission d’avant les sociétés multi-projets : son manager code lui-même.</p>
-            }
-          </div>
+                  @for (name of assignedSkills(); track name) {
+                    <label class="so-line">
+                      <input type="checkbox" [checked]="chosenSkills().has(name)" (change)="toggleChosenSkill(name)" />
+                      <span>{{ name }}</span><span class="so-tag">skill</span>
+                    </label>
+                  }
+                </details>
+              }
+
+              <p class="so-hint">Un manager coordonne, puis embauche un dev par projet coché.</p>
+              <div class="so-actions">
+                <button type="button" class="so-btn ghost" (click)="composing.set(false)">Annuler</button>
+                <button
+                  type="submit"
+                  class="so-btn primary"
+                  [disabled]="busy() || !missionText().trim() || !chosenProjects().size"
+                >
+                  {{ busy() ? 'Préparation…' : 'Lancer la mission' }}
+                </button>
+              </div>
+            </form>
+          }
+
+          @for (m of society().missions; track m.id) {
+            <article class="so-card so-mission">
+              <h3 [title]="m.text">{{ m.text }}</h3>
+              <p class="so-meta"><span class="so-mono">{{ m.branch }}</span></p>
+
+              <ul class="so-team">
+                @for (mem of membersOf(m); track mem.id) {
+                  <li>
+                    <button type="button" class="so-member" [class.blocked]="!!mem.blocker" (click)="memberClick.emit(mem)">
+                      <span class="so-dot" [attr.data-state]="mem.blocker ? 'blocked' : mem.state"></span>
+                      <span class="so-who">
+                        @if (mem.role === 'dev') { Dev <b>{{ mem.folder ?? mem.projectName }}</b> } @else { <b>Manager</b> }
+                      </span>
+                      <span class="so-state">{{ mem.blocker ? 'bloqué' : stateLabel(mem.state) }}</span>
+                      <span class="so-go">›</span>
+                    </button>
+                  </li>
+                }
+                @if (!membersOf(m).length) { <li class="so-hint">Plus personne sur cette mission.</li> }
+              </ul>
+
+              @if (m.legacy) {
+                <p class="so-hint">Ancienne mission : son manager code lui-même.</p>
+              } @else if (devCandidates(m).length) {
+                @if (devFormFor() === m.id) {
+                  <form class="so-devform" (submit)="hireDev(m, $event)">
+                    <select name="project">
+                      @for (p of devCandidates(m); track p.id) {
+                        <option [value]="p.id">{{ p.name }}{{ inMission(m, p.id) ? '' : ' (nouveau)' }}</option>
+                      }
+                    </select>
+                    <input name="task" type="text" autocomplete="off" placeholder="Tâche (facultatif)" />
+                    <div class="so-actions">
+                      <button type="button" class="so-btn ghost" (click)="devFormFor.set(null)">Annuler</button>
+                      <button type="submit" class="so-btn primary">Ajouter</button>
+                    </div>
+                  </form>
+                } @else {
+                  <button type="button" class="so-link" (click)="devFormFor.set(m.id)">＋ Ajouter un dev</button>
+                }
+              }
+            </article>
+          } @empty {
+            <p class="so-hint center">Aucune mission en cours.</p>
+          }
         }
-      </section>
-    }
+      }
 
-    <!-- ----------------------------------------------------- selections -->
-    <section class="sp-agents">
-      <h3>
-        Sous-agents et skills
-        <button type="button" class="sp-edit" (click)="editing() ? editing.set(false) : editFor('society')">
-          {{ editing() ? 'terminé' : 'modifier' }}
-        </button>
-      </h3>
+      <!-- ===================================================== projects -->
+      @if (tab() === 'projects') {
+        @for (p of society().projects; track p.id) {
+          <article class="so-card so-project">
+            <div class="so-row">
+              <h3>{{ p.name }}</h3>
+              <span class="so-pill">{{ p.defaultBranch }}</span>
+              <button type="button" class="so-icon" title="Plus d’actions" (click)="toggleMenu(p.id)">⋯</button>
+            </div>
+            <p class="so-meta so-mono" [title]="p.repoPath">{{ shortPath(p.repoPath) }}</p>
 
-      @if (!editing()) {
-        <p class="sp-note">Manager :</p>
-        @if (!assignedAgents().length && !assignedSkills().length) { <span class="sp-note">aucun</span> }
-        @for (name of assignedAgents(); track name) { <span class="sp-chip">{{ name }}</span> }
-        @for (name of assignedSkills(); track name) { <span class="sp-chip sp-chip-skill">{{ name }}</span> }
-      } @else {
-        <label class="sp-target">
-          Pour :
-          <select (change)="editFor($any($event.target).value)">
-            <option value="society" [selected]="target() === 'society'">les managers de la société</option>
+            @if (p.agents.length || p.skills.length) {
+              <div class="so-chips">
+                @for (n of p.agents; track n) { <span class="so-chip">{{ n }}</span> }
+                @for (n of p.skills; track n) { <span class="so-chip skill">{{ n }}</span> }
+              </div>
+            }
+
+            <div class="so-tools">
+              <app-preview [projectId]="p.id" />
+              <app-open-folder [projectId]="p.id" [path]="p.repoPath" />
+              <button type="button" class="so-btn small" (click)="openSettings(p.id)">
+                Procédures et outils
+                @if (p.rules.trim()) { <span class="so-mark" title="Ce projet a des procédures">●</span> }
+              </button>
+            </div>
+
+            @if (menuFor() === p.id) {
+              <div class="so-menu">
+                @if (otherSocieties().length) {
+                  <label class="so-line">
+                    Déplacer vers
+                    <select (change)="move(p, $event)">
+                      <option value="">choisir…</option>
+                      @for (o of otherSocieties(); track o.id) { <option [value]="o.id">{{ o.name }}</option> }
+                    </select>
+                  </label>
+                }
+                <button type="button" class="so-btn danger small" (click)="removeProject(p)">Retirer du village</button>
+              </div>
+            }
+          </article>
+        } @empty {
+          <p class="so-hint center">Aucun projet. Chaque projet devient un bâtiment du quartier.</p>
+        }
+
+        <section class="so-card so-add">
+          <h3>Ajouter un projet</h3>
+          <button type="button" class="so-btn primary block" [disabled]="adding()" (click)="pick(addInput)">
+            {{ adding() ? 'Ajout…' : 'Choisir un dossier…' }}
+          </button>
+          <form (submit)="addProject($event)">
+            <input
+              #addInput
+              type="text"
+              autocomplete="off"
+              spellcheck="false"
+              placeholder="ou colle un chemin / une URL git"
+              [disabled]="adding()"
+            />
+            <button type="submit" class="so-btn" [disabled]="adding()">Ajouter</button>
+          </form>
+        </section>
+      }
+
+      <!-- ===================================================== settings -->
+      @if (tab() === 'settings') {
+        <section class="so-card so-target">
+          <label class="so-label" for="so-target">Réglages pour</label>
+          <select id="so-target" class="so-select" (change)="editFor($any($event.target).value)">
+            <option value="society" [selected]="target() === 'society'">toute la société</option>
             @for (p of society().projects; track p.id) {
-              <option [value]="p.id" [selected]="target() === p.id">les devs de {{ p.name }}</option>
+              <option [value]="p.id" [selected]="target() === p.id">le projet {{ p.name }}</option>
             }
           </select>
-        </label>
+        </section>
 
-        <h4 class="sp-sub">Sous-agents</h4>
-        @for (t of library(); track t.name) {
-          <label class="sp-lib">
-            <input type="checkbox" [checked]="draft().has(t.name)" (change)="toggleDraft(t.name)" />
-            <span class="sp-dot" [style.background]="dot(t.color)"></span>
-            <span class="sp-lib-name">{{ t.name }}</span>
-          </label>
-        }
-        @if (!library().length) {
-          <p class="sp-note">La bibliothèque est vide. Crée des modèles depuis « Sous-agents » dans le menu.</p>
-        }
+        <section class="so-card">
+          <h3>Procédures</h3>
+          <p class="so-hint">
+            @if (target() === 'society') {
+              Suivies par <b>tous les agents</b> de la société : le manager et chaque dev.
+            } @else {
+              Suivies par les <b>devs de {{ targetName() }}</b>, en plus de celles de la société. Le manager les reçoit aussi pour vérifier leur travail.
+            }
+          </p>
+          <textarea
+            class="so-rules"
+            rows="8"
+            spellcheck="false"
+            [placeholder]="rulesPlaceholder"
+            [value]="rulesDraft()"
+            (input)="rulesDraft.set($any($event.target).value)"
+          ></textarea>
+          <div class="so-rules-bar">
+            <button type="button" class="so-btn small" (click)="mdInput.click()">Importer un .md…</button>
+            <input
+              #mdInput
+              type="file"
+              accept=".md,.markdown,.txt,text/markdown,text/plain"
+              multiple
+              hidden
+              (change)="importRules(mdInput)"
+            />
+            <span class="so-meta" [class.over]="rulesDraft().length > rulesMax">
+              {{ rulesDraft().length.toLocaleString('fr-FR') }} / {{ rulesMax.toLocaleString('fr-FR') }} caractères
+            </span>
+          </div>
+          <p class="so-hint">
+            Un fichier importé s’ajoute à la suite du texte, sous un titre à son nom. Rien n’est enregistré avant le bouton ci-dessous.
+            Prises en compte à l’embauche et au réveil d’un agent : un agent déjà au travail ne les voit qu’après avoir été réveillé.
+          </p>
+          <div class="so-actions">
+            <button type="button" class="so-btn primary" [disabled]="savingRules() || !rulesChanged() || rulesDraft().length > rulesMax" (click)="saveRules()">
+              {{ savingRules() ? 'Enregistrement…' : 'Enregistrer les procédures' }}
+            </button>
+          </div>
+        </section>
 
-        <h4 class="sp-sub">Skills</h4>
-        @for (s of skillLibrary(); track s.name) {
-          <label class="sp-lib">
-            <input type="checkbox" [checked]="draftSkills().has(s.name)" (change)="toggleDraftSkill(s.name)" />
-            <span class="sp-dot sp-dot-skill"></span>
-            <span class="sp-lib-name" [title]="s.description">{{ s.name }}</span>
-          </label>
-        }
-        @if (!skillLibrary().length) {
-          <p class="sp-note">Aucun skill en bibliothèque. Crées-en depuis « Skills » dans le menu.</p>
-        }
+        <section class="so-card">
+          <h3>Sous-agents et skills</h3>
+          <p class="so-hint">
+            Installés chez {{ target() === 'society' ? 'les managers de la société' : 'les devs de ' + targetName() }}.
+          </p>
 
-        <button type="button" class="sp-save" [disabled]="saving()" (click)="saveSelection()">
-          {{ saving() ? 'enregistrement…' : 'Enregistrer' }}
-        </button>
+          <span class="so-label">Sous-agents</span>
+          @for (t of library(); track t.name) {
+            <label class="so-line">
+              <input type="checkbox" [checked]="draft().has(t.name)" (change)="toggleDraft(t.name)" />
+              <span class="so-swatch" [style.background]="dot(t.color)"></span>
+              <span class="so-ellipsis">{{ t.name }}</span>
+            </label>
+          } @empty {
+            <p class="so-hint">Bibliothèque vide : crée des modèles dans « Sous-agents ».</p>
+          }
+
+          <span class="so-label">Skills</span>
+          @for (sk of skillLibrary(); track sk.name) {
+            <label class="so-line">
+              <input type="checkbox" [checked]="draftSkills().has(sk.name)" (change)="toggleDraftSkill(sk.name)" />
+              <span class="so-ellipsis" [title]="sk.description">{{ sk.name }}</span>
+            </label>
+          } @empty {
+            <p class="so-hint">Aucun skill : crées-en dans « Skills ».</p>
+          }
+
+          <div class="so-actions">
+            <button type="button" class="so-btn primary" [disabled]="saving()" (click)="saveSelection()">
+              {{ saving() ? 'Enregistrement…' : 'Enregistrer' }}
+            </button>
+          </div>
+        </section>
+
+        <section class="so-card so-danger">
+          <h3>Zone sensible</h3>
+          <p class="so-hint">Les dépôts restent sur le disque. Refusé tant qu’une mission est en cours.</p>
+          <button type="button" class="so-btn danger" (click)="remove.emit()">Retirer la société du village</button>
+        </section>
       }
-    </section>
+    </div>
 
-    <footer>
-      <button type="button" class="sp-remove" (click)="remove.emit()">Retirer la société du village</button>
-      <span class="sp-msg" [class]="msgKind()">{{ msg() }}</span>
-    </footer>
+    @if (msg()) {
+      <div class="so-toast" [class]="msgKind()" (click)="msg.set('')">{{ msg() }}</div>
+    }
   `,
 })
 export class SocietyPanelComponent {
@@ -262,10 +376,23 @@ export class SocietyPanelComponent {
   readonly busy = signal(false);
   readonly adding = signal(false);
   readonly saving = signal(false);
-  readonly editing = signal(false);
   readonly target = signal<SelectionTarget>('society');
   readonly msg = signal('');
   readonly msgKind = signal<'ok' | 'err' | ''>('');
+
+  readonly tabs = [
+    { id: 'missions', label: 'Missions' },
+    { id: 'projects', label: 'Projets' },
+    { id: 'settings', label: 'Réglages' },
+  ] as const;
+  readonly tab = signal<'missions' | 'projects' | 'settings'>('missions');
+  readonly composing = signal(false);
+  readonly missionText = signal('');
+  readonly renaming = signal(false);
+  /** The mission whose "add a dev" form is open. */
+  readonly devFormFor = signal<string | null>(null);
+  /** The project whose extra actions (move, remove) are shown. */
+  readonly menuFor = signal<string | null>(null);
 
   readonly library = signal<AgentTemplate[]>([]);
   readonly skillLibrary = signal<SkillTemplate[]>([]);
@@ -275,6 +402,23 @@ export class SocietyPanelComponent {
   readonly draftSkills = signal<Set<string>>(new Set());
   /** No project is pre-checked: which repositories a mission spans is a choice. */
   readonly chosenProjects = signal<Set<string>>(new Set());
+
+  /** The procedures being edited, for the current target. */
+  readonly rulesDraft = signal('');
+  readonly savingRules = signal(false);
+  /** The daemon's cap: the procedures go into every agent's system prompt. */
+  readonly rulesMax = 100_000;
+  readonly rulesPlaceholder =
+    'Ex. :\n- Écrire les tests avant de corriger un bug.\n- Lancer le lint et les tests avant de rendre la main.\n- Messages de commit en français, au format conventionnel.';
+
+  /** What is saved for the current target, to tell whether the draft changed. */
+  readonly savedRules = computed(() => {
+    const t = this.target();
+    if (t === 'society') return this.society().rules ?? '';
+    return this.society().projects.find((p) => p.id === t)?.rules ?? '';
+  });
+  readonly rulesChanged = computed(() => this.rulesDraft() !== this.savedRules());
+  readonly targetName = computed(() => this.society().projects.find((p) => p.id === this.target())?.name ?? '');
 
   readonly assignedAgents = computed(() => this.society().agents ?? []);
   readonly assignedSkills = computed(() => this.society().skills ?? []);
@@ -331,6 +475,7 @@ export class SocietyPanelComponent {
       return;
     }
     if (taskInput) taskInput.value = '';
+    this.devFormFor.set(null);
     this.say('dev embauché', 'ok');
   }
 
@@ -385,11 +530,30 @@ export class SocietyPanelComponent {
     this.say(r.ok ? `${p.name} déplacé` : (r.error ?? 'échec'), r.ok ? 'ok' : 'err');
   }
 
-  async rename(): Promise<void> {
-    const name = prompt('Nouveau nom de la société :', this.society().name);
-    if (name === null) return;
+  async saveName(value: string): Promise<void> {
+    if (!this.renaming()) return;
+    this.renaming.set(false);
+    const name = value.trim();
+    if (!name || name === this.society().name) return;
     const r = await this.village.send<Reply>({ type: 'society:rename', id: this.society().id, name });
     if (!r.ok) this.say(r.error ?? 'échec', 'err');
+  }
+
+  toggleMenu(id: string): void {
+    this.menuFor.set(this.menuFor() === id ? null : id);
+  }
+
+  stateLabel(state: string): string {
+    return STATE_LABEL[state] ?? state;
+  }
+
+  /** The home directory as `~`: the full path is in the tooltip. */
+  shortPath(p: string): string {
+    return p.replace(/^\/(Users|home)\/[^/]+/, '~').replace(/^[A-Z]:\\Users\\[^\\]+/i, '~');
+  }
+
+  plural(n: number, word: string): string {
+    return `${n} ${word}${n > 1 ? 's' : ''}`;
   }
 
   // ---------------------------------------------------------- selections
@@ -400,7 +564,59 @@ export class SocietyPanelComponent {
     const p = this.society().projects.find((x) => x.id === target);
     this.draft.set(new Set(p ? p.agents : this.assignedAgents()));
     this.draftSkills.set(new Set(p ? p.skills : this.assignedSkills()));
-    this.editing.set(true);
+    this.rulesDraft.set(p ? p.rules : (this.society().rules ?? ''));
+  }
+
+  /** Switching tabs reloads the settings drafts from what is saved. */
+  openTab(id: 'missions' | 'projects' | 'settings'): void {
+    if (id === 'settings' && this.tab() !== 'settings') this.editFor(this.target());
+    this.tab.set(id);
+  }
+
+  openSettings(projectId: string): void {
+    this.editFor(projectId);
+    this.tab.set('settings');
+  }
+
+  /**
+   * Read .md files in the browser and append them to the draft, each under a
+   * heading named after it — several documents stay told apart once merged.
+   */
+  async importRules(input: HTMLInputElement): Promise<void> {
+    const files = [...(input.files ?? [])];
+    input.value = '';
+    if (!files.length) return;
+    const parts: string[] = [];
+    for (const f of files) {
+      if (f.size > this.rulesMax * 4) {
+        this.say(`${f.name} est trop gros`, 'err');
+        return;
+      }
+      const text = (await f.text()).replace(/\r\n/g, '\n').trim();
+      if (text) parts.push(`## ${f.name.replace(/\.(md|markdown|txt)$/i, '')}\n\n${text}`);
+    }
+    if (!parts.length) {
+      this.say('fichier vide', 'err');
+      return;
+    }
+    const current = this.rulesDraft().trimEnd();
+    this.rulesDraft.set([current, ...parts].filter(Boolean).join('\n\n'));
+    this.say(
+      `${this.plural(parts.length, 'fichier')} importé${parts.length > 1 ? 's' : ''} : pense à enregistrer`,
+      this.rulesDraft().length > this.rulesMax ? 'err' : 'ok',
+    );
+  }
+
+  async saveRules(): Promise<void> {
+    this.savingRules.set(true);
+    const t = this.target();
+    const rules = this.rulesDraft();
+    const r =
+      t === 'society'
+        ? await this.village.send<Reply>({ type: 'society:setRules', societyId: this.society().id, rules })
+        : await this.village.send<Reply>({ type: 'project:setRules', projectId: t, rules });
+    this.savingRules.set(false);
+    this.say(r.ok ? 'procédures enregistrées' : (r.error ?? 'échec'), r.ok ? 'ok' : 'err');
   }
 
   async saveSelection(): Promise<void> {
@@ -424,7 +640,6 @@ export class SocietyPanelComponent {
       this.say(failed.error ?? 'échec', 'err');
       return;
     }
-    this.editing.set(false);
     if (t === 'society') {
       this.chosen.set(new Set(agents));
       this.chosenSkills.set(new Set(skills));
@@ -450,9 +665,7 @@ export class SocietyPanelComponent {
 
   submit(event: Event): void {
     event.preventDefault();
-    const form = event.target as HTMLFormElement;
-    const input = form.querySelector('input[type="text"]') as HTMLInputElement | null;
-    const mission = input?.value.trim() ?? '';
+    const mission = this.missionText().trim();
     if (!mission) return;
     if (!this.chosenProjects().size) {
       this.say('choisis au moins un projet pour la mission', 'err');
@@ -464,9 +677,10 @@ export class SocietyPanelComponent {
       agents: [...this.chosen()],
       skills: [...this.chosenSkills()],
     });
-    if (input) input.value = '';
+    this.missionText.set('');
     this.chosenProjects.set(new Set());
-    this.say('embauche lancée', 'ok');
+    this.composing.set(false);
+    this.say('mission lancée : le manager se prépare', 'ok');
   }
 
   dot(color: string): string {
@@ -488,6 +702,17 @@ export class SocietyPanelComponent {
     this.msgKind.set(kind);
   }
 }
+
+const STATE_LABEL: Record<string, string> = {
+  working: 'au travail',
+  thinking: 'réfléchit',
+  idle: 'en attente',
+  blocked: 'bloqué',
+  done: 'terminé',
+  preparing: 'préparation…',
+  orphan: 'arrêté · réveiller',
+  crashed: 'a planté',
+};
 
 function toggle(set: Set<string>, name: string): Set<string> {
   const next = new Set(set);

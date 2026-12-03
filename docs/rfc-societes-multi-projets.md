@@ -136,6 +136,11 @@ Chaque étape doit respecter la Definition of done de [`milestones.md`](./milest
 - **Pas de jeton par mission.** La page appelle les mêmes actions sans jeton. En ajouter un côté MCP ne fermerait rien de plus que ce que l'amendement §7 du RFC accepte déjà.
 - **Ids conservés à la migration.** Une ancienne société devient un projet sous le même id : le pool sur disque (`w/<id8>/spare…`) reste adoptable. Un ancien manager garde son id, donc sa clé de PTY et sa session.
 - **Membres sans transcript.** Un membre en `preparing`, ou un membre lancé qui n'a pas encore écrit, est projeté quand même dans le monde. Sans cela, une embauche n'affichait rien pendant toute la préparation.
+- **Procédures.** Une société et chaque projet ont un texte libre de procédures (colonne `rules`, ajoutée aux bases existantes au démarrage). Elles passent par `--append-system-prompt`, pas par le `CLAUDE.md` : ce sont des règles, et celles d'un projet ne concernent que ses devs.
+  - Un dev reçoit celles de la société et de son projet.
+  - Le manager reçoit celles de la société et de tous les projets de la mission, pour vérifier le travail.
+  - Un manager hérité reçoit celles de la société et de son projet.
+  - Elles sont relues à l'embauche et au réveil : un agent déjà lancé ne voit pas une modification.
 - **Arguments variadiques.** `--mcp-config` et `--allowedTools` sont placés avant `--permission-mode`, sinon ils avaleraient le prompt positionnel.
 
 ## 9. Questions ouvertes

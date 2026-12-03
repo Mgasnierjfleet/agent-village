@@ -90,6 +90,8 @@ export interface Project {
   repoPath: string;
   origin: string | null;
   defaultBranch: string;
+  /** Procedures its devs follow, on top of the society's (free text). */
+  rules: string;
   /** What this project's devs are hired with. */
   agents: string[];
   skills: string[];
@@ -119,6 +121,8 @@ export interface Society {
   name: string;
   /** False for the read-only buckets that group external sessions. */
   managed: boolean;
+  /** Procedures every agent of the society follows (free text). */
+  rules?: string;
   /** Subagent templates this society's MANAGERS are hired with. */
   agents?: string[];
   /** Skills its managers are hired with, chosen the same way. */
@@ -169,6 +173,8 @@ export type OutboundMessage =
   | { type: 'society:remove'; id: string }
   | { type: 'society:setAgents'; societyId: string; names: string[] }
   | { type: 'society:setSkills'; societyId: string; names: string[] }
+  | { type: 'society:setRules'; societyId: string; rules: string }
+  | { type: 'project:setRules'; projectId: string; rules: string }
   | { type: 'project:add'; target: string; societyId?: string }
   | { type: 'project:pick' }
   | { type: 'project:remove'; id: string }
