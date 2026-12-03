@@ -40,6 +40,7 @@ import {
 } from './pixel/camera';
 import {
   type AgentSpot,
+  type DeskSpot,
   type District,
   type MapLayout,
   type Office,
@@ -52,7 +53,8 @@ import {
   screenAt,
   teamOf,
 } from './pixel/layout';
-import { TILE, type SpriteSet, buildSprites } from './pixel/sprites';
+import { HAIR, SCREEN_TINT, SEATED_W, TILE, type SpriteSet, buildSprites } from './pixel/sprites';
+import { GLASS, OUTSIDE, paintScenery, sceneryKey, type SceneryLayer } from './pixel/scenery';
 
 /**
  * Below this zoom, one tile is a few screen pixels across: its speckles are
@@ -391,7 +393,8 @@ export class VillageCanvasComponent implements AfterViewInit, OnDestroy {
 
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.imageSmoothingEnabled = false;
-    ctx.fillStyle = '#20304a';
+    // Open water past the scenery's edge: the same blue, so there is no seam.
+    ctx.fillStyle = OUTSIDE;
     ctx.fillRect(0, 0, canvas.width, canvas.height);
 
     /*
@@ -408,24 +411,21 @@ export class VillageCanvasComponent implements AfterViewInit, OnDestroy {
       -Math.round(this.cam.y * scale),
     );
 
-    this.ground(ctx, sp, view, map, scale);
+    // Everything that does not move, painted once and drawn as one image.
+    const layer = this.scenery(map, sp);
+    ctx.drawImage(layer.canvas, layer.x, layer.y);
+    void view;
 
-    // The quarter's pavement first, then its buildings on top of it.
-    for (const d of map.districts) {
-      this.quarter(ctx, sp, d, scale);
+    // Monitors first, then the people sitting in front of them.
+    for (const place of [...map.offices, ...map.districts]) {
+      const byMember = new Map(place.agents.map((a) => [a.managerId, a]));
+      for (const desk of place.desks) this.monitor(ctx, desk, byMember.get(desk.key));
     }
-
     for (const office of map.offices) {
-      this.room(ctx, sp, office, scale);
+      for (const a of office.agents) this.character(ctx, sp, a);
     }
-
-    // The plaza's people after the buildings, so none is hidden by a wall.
     for (const d of map.districts) {
-      for (const desk of d.desks) {
-        ctx.drawImage(sp.desk, Math.round(desk.x), Math.round(desk.y));
-      }
       for (const a of d.agents) this.character(ctx, sp, a);
-      ctx.drawImage(sp.sign, d.plaza.x + d.plaza.w / 2 - 15, d.plaza.y + d.plaza.h - TILE * 1.4);
     }
 
     // A hovered member draws its whole mission: manager on the plaza, devs
@@ -451,7 +451,7 @@ export class VillageCanvasComponent implements AfterViewInit, OnDestroy {
       });
       if (!deskLabels) continue;
       for (const desk of d.desks) {
-        this.text({ x: desk.x + TILE, y: desk.y - 4 }, shortBranch(desk.branch), {
+        this.text({ x: desk.x + 24, y: desk.y - 15 }, shortBranch(desk.branch), {
           size: 11,
           weight: '500',
           color: '#ffe2a8',
@@ -460,13 +460,16 @@ export class VillageCanvasComponent implements AfterViewInit, OnDestroy {
       }
     }
     for (const office of map.offices) {
+      // The team's name, readable from any zoom.
       this.text(
-        { x: office.x + office.w / 2, y: office.y + office.h - TILE * 0.55 },
+        // On the team's storage unit, at the top of its area.
+        { x: office.x + office.w / 2, y: office.y + 12 },
         office.name,
         {
           size: scale < TEXTURE_SCALE ? 11 : 13,
-          color: office.blocked ? '#8a4a08' : '#2a2118',
-          plate: undefined,
+          weight: '700',
+          color: office.blocked ? '#f5a524' : '#f3ead8',
+          plate: 'rgba(20,24,32,0.78)',
         },
       );
       /*
@@ -476,7 +479,7 @@ export class VillageCanvasComponent implements AfterViewInit, OnDestroy {
        */
       if (!deskLabels) continue;
       for (const desk of office.desks) {
-        this.text({ x: desk.x + TILE, y: desk.y - 4 }, shortBranch(desk.branch), {
+        this.text({ x: desk.x + 24, y: desk.y - 15 }, shortBranch(desk.branch), {
           size: 11,
           weight: '500',
           color: '#cfe0ff',
@@ -501,138 +504,13 @@ export class VillageCanvasComponent implements AfterViewInit, OnDestroy {
     }
   }
 
-  /**
-   * Grass, path and water under everything.
-   *
-   * The tile loop is bounded by the VIEWPORT, so zooming out grows it with the
-   * square of the distance: at the far end that is forty thousand `drawImage`
-   * calls a frame, for speckles smaller than one screen pixel. Below
-   * `TEXTURE_SCALE` two rectangles say the same thing.
-   */
-  private ground(
-    ctx: CanvasRenderingContext2D,
-    sp: SpriteSet,
-    view: { width: number; height: number },
-    map: MapLayout,
-    scale: number,
-  ): void {
-    if (scale < TEXTURE_SCALE) {
-      ctx.fillStyle = '#3a6fb0'; // water
-      ctx.fillRect(this.cam.x - 2, this.cam.y - 2, view.width + 4, view.height + 4);
-      ctx.fillStyle = '#3f8f4f'; // grass
-      ctx.fillRect(0, 0, map.width, map.height);
-      return;
-    }
+  private layer: { key: string; value: SceneryLayer } | null = null;
 
-    // Only the tiles the viewport can actually see.
-    const x0 = Math.floor(this.cam.x / TILE) - 1;
-    const y0 = Math.floor(this.cam.y / TILE) - 1;
-    const x1 = Math.ceil((this.cam.x + view.width) / TILE) + 1;
-    const y1 = Math.ceil((this.cam.y + view.height) / TILE) + 1;
-
-    for (let ty = y0; ty <= y1; ty++) {
-      for (let tx = x0; tx <= x1; tx++) {
-        const wx = tx * TILE;
-        const wy = ty * TILE;
-        const inside = wx >= 0 && wy >= 0 && wx < map.width && wy < map.height;
-        const n = hash(`${tx},${ty}`);
-        const tile = !inside ? sp.water : n > 0.86 ? sp.path : sp.grass[n > 0.43 ? 1 : 0];
-        ctx.drawImage(tile, wx, wy);
-      }
-    }
-  }
-
-  /** One office: floor, walls, desks, then the people at them. */
-  private room(
-    ctx: CanvasRenderingContext2D,
-    sp: SpriteSet,
-    office: Office,
-    scale: number,
-  ): void {
-    const cols = Math.round(office.w / TILE);
-    const rows = Math.round(office.h / TILE);
-
-    if (scale < TEXTURE_SCALE) {
-      /*
-       * The same bands, painted flat. From this far out a room is a shape with
-       * people in it; planks, windows and pot plants are all sub-pixel, and the
-       * floor alone is as many tiles again as the whole map outside.
-       */
-      ctx.fillStyle = '#7a5a3c'; // floor
-      ctx.fillRect(office.x, office.y + TILE, office.w, office.h - TILE);
-      ctx.fillStyle = '#3a4152'; // back wall
-      ctx.fillRect(office.x, office.y, office.w, TILE);
-      ctx.fillStyle = '#6b4a35'; // side and bottom bands
-      ctx.fillRect(office.x, office.y + TILE, TILE, office.h - TILE);
-      ctx.fillRect(office.x + office.w - TILE, office.y + TILE, TILE, office.h - TILE);
-      ctx.fillRect(office.x, office.y + office.h - TILE, office.w, TILE);
-    } else {
-      // Floor, inset by the wall band.
-      for (let ty = 1; ty < rows; ty++) {
-        for (let tx = 0; tx < cols; tx++) {
-          const n = hash(`${office.id}-f-${tx}-${ty}`);
-          ctx.drawImage(sp.floor[n > 0.5 ? 1 : 0], office.x + tx * TILE, office.y + ty * TILE);
-        }
-      }
-
-      // Back wall along the top, with a window every few tiles.
-      for (let tx = 0; tx < cols; tx++) {
-        ctx.drawImage(sp.wallBack, office.x + tx * TILE, office.y);
-        if (tx > 1 && tx < cols - 2 && tx % 4 === 2) {
-          ctx.drawImage(sp.window, office.x + tx * TILE, office.y);
-        }
-      }
-      // Side and bottom bands, so the room is visibly enclosed.
-      for (let ty = 1; ty < rows; ty++) {
-        ctx.drawImage(sp.wallSide, office.x, office.y + ty * TILE);
-        ctx.drawImage(sp.wallSide, office.x + (cols - 1) * TILE, office.y + ty * TILE);
-      }
-      for (let tx = 0; tx < cols; tx++) {
-        ctx.drawImage(sp.wallSide, office.x + tx * TILE, office.y + (rows - 1) * TILE);
-      }
-
-      // A blank whiteboard: decoration, not a label. The name goes on the sign.
-      ctx.drawImage(sp.board, office.x + TILE, office.y + 2);
-
-      // A plant in each lower corner: a room with nothing in it reads as unbuilt.
-      ctx.drawImage(sp.plant, office.x + TILE, office.y + office.h - TILE * 2.2);
-      ctx.drawImage(sp.plant, office.x + office.w - TILE * 2, office.y + office.h - TILE * 2.2);
-    }
-
-    for (const desk of office.desks) {
-      ctx.drawImage(sp.desk, Math.round(desk.x), Math.round(desk.y));
-    }
-
-    for (const a of office.agents) {
-      this.character(ctx, sp, a);
-    }
-
-    // The signpost stands in front of the office, below the wall.
-    ctx.drawImage(sp.sign, office.x + office.w / 2 - 15, office.y + office.h - TILE);
-  }
-
-  /**
-   * A society's quarter: a paved square under its buildings and plaza, with a
-   * kerb so two quarters side by side never read as one.
-   */
-  private quarter(ctx: CanvasRenderingContext2D, sp: SpriteSet, d: District, scale: number): void {
-    ctx.fillStyle = d.blocked ? '#8a6a3c' : '#7c7466';
-    ctx.fillRect(d.x, d.y, d.w, d.h);
-    ctx.fillStyle = '#a39a86';
-    ctx.fillRect(d.x + 2, d.y + 2, d.w - 4, d.h - 4);
-
-    if (scale >= TEXTURE_SCALE) {
-      const cols = Math.floor(d.plaza.w / TILE);
-      const rows = Math.floor(d.plaza.h / TILE);
-      for (let ty = 0; ty < rows; ty++) {
-        for (let tx = 0; tx < cols; tx++) {
-          ctx.drawImage(sp.path, d.plaza.x + tx * TILE, d.plaza.y + ty * TILE);
-        }
-      }
-    } else {
-      ctx.fillStyle = '#c2a878';
-      ctx.fillRect(d.plaza.x, d.plaza.y, d.plaza.w, d.plaza.h);
-    }
+  /** The static scenery, repainted only when the layout changes. */
+  private scenery(map: MapLayout, sp: SpriteSet): SceneryLayer {
+    const key = sceneryKey(map);
+    if (this.layer?.key !== key) this.layer = { key, value: paintScenery(map, sp) };
+    return this.layer.value;
   }
 
   /** Dashed lines from a hovered member to the rest of its mission. */
@@ -689,48 +567,84 @@ export class VillageCanvasComponent implements AfterViewInit, OnDestroy {
       ctx.fill();
     }
 
+    // A desk's screen IS its monitor, drawn with the desk: only the light here.
+    if (s.kind === 'desk') {
+      ctx.fillStyle = SCREEN_TINT[state] ?? SCREEN_TINT['off'];
+      ctx.fillRect(Math.round(s.x) + 15, Math.round(s.y) + 12, 2, 1);
+      return;
+    }
     ctx.drawImage(sprite, Math.round(s.x), Math.round(s.y));
   }
 
   private character(ctx: CanvasRenderingContext2D, sp: SpriteSet, a: AgentSpot): void {
     /*
-     * Finished agents are drawn dim, not translucent. Low alpha let the floor
-     * show through and read as a rendering fault; a darker, greyer bake reads
-     * as asleep, which is what it means.
+     * Seated at the desk, back to us. Resting agents are baked dim rather
+     * than drawn translucent: a see-through character reads as a rendering
+     * fault, a greyer one reads as asleep.
      */
     const resting = a.state === 'idle' || a.state === 'done' || a.state === 'orphan';
-    const [f0, f1] = sp.charFor(a.color, resting);
+    const hair = HAIR[Math.floor(hash(a.managerId) * HAIR.length)];
+    const [f0, f1] = sp.seatedFor(a.color, resting, hair);
 
-    /*
-     * Movement carries the state, exactly as the old SVG did: you should be
-     * able to read the fleet without reading a word.
-     */
+    // Movement still carries the state: typing, swaying, or waving for help.
     let sprite = f0;
     let dy = 0;
     if (a.state === 'working') {
-      sprite = Math.floor(this.frame / 160) % 2 ? f1 : f0;
+      sprite = Math.floor(this.frame / 140) % 2 ? f1 : f0;
     } else if (a.state === 'thinking' || a.state === 'preparing') {
-      dy = Math.sin(this.frame / 420) * 0.8;
+      dy = Math.round(Math.sin(this.frame / 420));
     } else if (a.blocked || a.state === 'blocked') {
-      dy = -Math.abs(Math.sin(this.frame / 180)) * 3;
+      sprite = Math.floor(this.frame / 260) % 2 ? f1 : f0;
     }
-
-    const scale = a.big ? 1.5 : 1;
-    const w = f0.width * scale;
-    const h = f0.height * scale;
     const x = Math.round(a.x);
     const y = Math.round(a.y + dy);
-
-    // A shadow is what stops a character from looking like a sticker.
-    ctx.fillStyle = 'rgba(0,0,0,0.28)';
-    ctx.beginPath();
-    ctx.ellipse(x + w / 2, a.y + h - 1, w / 2.6, 2, 0, 0, Math.PI * 2);
-    ctx.fill();
-
-    ctx.drawImage(sprite, x, y, w, h);
+    ctx.drawImage(sprite, x, y);
 
     if (a.blocked || a.state === 'blocked') {
-      ctx.drawImage(sp.bubble, x + w - 4, y - 12);
+      const hop = Math.round(Math.abs(Math.sin(this.frame / 180)) * 2);
+      ctx.drawImage(sp.bubble, x + SEATED_W - 6, y - 12 - hop);
+    }
+  }
+
+  /**
+   * A desk's monitor, lit by what its agent is doing: lines of code scrolling
+   * while it works, a slow blue while it thinks, amber when it needs you, and
+   * a dark standby screen when it rests. Readable from across the village.
+   */
+  private monitor(ctx: CanvasRenderingContext2D, desk: DeskSpot, a: AgentSpot | undefined): void {
+    const gx = Math.round(desk.x + GLASS.dx);
+    const gy = Math.round(desk.y + GLASS.dy);
+    const state = a?.blocked ? 'blocked' : (a?.state ?? 'idle');
+    const fill = (x: number, y: number, w: number, h: number, c: string) => {
+      ctx.fillStyle = c;
+      ctx.fillRect(gx + x, gy + y, w, h);
+    };
+    if (state === 'working') {
+      fill(0, 0, GLASS.w, GLASS.h, '#0f1a2a');
+      const scroll = Math.floor(this.frame / 220);
+      const colours = ['#7fb6e8', '#4ec98a', '#e6c34a', '#c792ea', '#d7dee8'];
+      for (let row = 0; row < 4; row++) {
+        const n = hash(`${desk.key}:${row + scroll}`);
+        const indent = 1 + Math.floor(n * 3) * 2;
+        fill(indent, 1 + row * 2, 3 + Math.floor(n * 9), 1, colours[Math.floor(n * 97) % colours.length]);
+      }
+      if (Math.floor(this.frame / 400) % 2) fill(14, 7, 1, 1, '#d7dee8');
+    } else if (state === 'thinking' || state === 'preparing') {
+      const t = 0.5 + 0.5 * Math.sin(this.frame / 500);
+      fill(0, 0, GLASS.w, GLASS.h, `rgb(${30 + t * 20},${60 + t * 30},${110 + t * 40})`);
+      fill(6, 3, 4, 3, '#cfe0ff');
+    } else if (state === 'blocked') {
+      const on = Math.floor(this.frame / 300) % 2 === 0;
+      fill(0, 0, GLASS.w, GLASS.h, on ? '#f5a524' : '#a86d10');
+      fill(7, 2, 2, 3, '#1a1f2a');
+      fill(7, 6, 2, 1, '#1a1f2a');
+    } else if (state === 'crashed') {
+      fill(0, 0, GLASS.w, GLASS.h, '#5a1f1c');
+      fill(4, 4, 8, 1, '#f4685f');
+    } else {
+      // Standby: dark glass and the little power light.
+      fill(0, 0, GLASS.w, GLASS.h, '#141a24');
+      fill(1, 1, 3, 1, 'rgba(255,255,255,0.08)');
     }
   }
 

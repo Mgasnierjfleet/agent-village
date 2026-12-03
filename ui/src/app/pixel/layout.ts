@@ -172,7 +172,7 @@ export function officeTiles(podCount: number): { w: number; h: number } {
 
 /**
  * One desk: the member standing at it and, for a member working in a
- * worktree, a screen on the free right-hand side. Subagents get no desk of
+ * worktree, the monitor on its desk as a screen. Subagents get no desk of
  * their own: members work as sessions, and a subagent's blocker still marks
  * its member's desk.
  */
@@ -197,8 +197,9 @@ function pod(
       blocked: Boolean(m.blocker),
       big: true,
       driveable: m.driveable,
-      x: dx + px(0.6),
-      y: dy + px(0.9),
+      // Seated in front of the desk, back to us, facing the monitor.
+      x: dx + px(0.75),
+      y: dy + px(1),
     },
   ];
 
@@ -212,8 +213,9 @@ function pod(
         projectId: m.projectId,
         societyId,
         label: m.role === 'dev' ? memberName(m) : (m.branch ?? m.id),
-        x: dx + px(4.4),
-        y: dy + px(2.1),
+        // The desk's own monitor: clicking it runs what this member built.
+        x: dx + px(1),
+        y: dy - px(0.5),
       }
     : null;
 
@@ -360,7 +362,9 @@ export function layout(societies: Society[]): MapLayout {
         const col = i % m.perRow;
         const prow = Math.floor(i / m.perRow);
         const dx = plaza.x + px(col * POD_W + 0.5);
-        const dy = plaza.y + px(prow * POD_H + 0.5);
+        // A tile and a half down: the branch label above the monitor must
+        // clear the building names along the plaza's top edge.
+        const dy = plaza.y + px(prow * POD_H + 1.5);
         // A coordinator's directory holds every project: no single app to run.
         const p = pod(member, dx, dy, society.id, false);
         desks.push(p.desk);
