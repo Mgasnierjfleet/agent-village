@@ -136,6 +136,31 @@ CREATE TABLE IF NOT EXISTS project_skills (
   name          TEXT NOT NULL,
   PRIMARY KEY (project_id, name)
 );
+
+/*
+ * The procedure library: named sets of rules, written once and given to
+ * societies and projects. Unlike skills they are not files Claude Code reads:
+ * the daemon puts their text into the agents' system prompt, so they live
+ * here. Deleting one takes it out of every selection.
+ */
+CREATE TABLE IF NOT EXISTS procedures (
+  id            TEXT PRIMARY KEY,
+  name          TEXT NOT NULL,
+  description   TEXT NOT NULL DEFAULT '',
+  body          TEXT NOT NULL DEFAULT '',
+  created_at    INTEGER NOT NULL,
+  updated_at    INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS society_procedures (
+  society_id    TEXT NOT NULL REFERENCES societies(id) ON DELETE CASCADE,
+  procedure_id  TEXT NOT NULL REFERENCES procedures(id) ON DELETE CASCADE,
+  PRIMARY KEY (society_id, procedure_id)
+);
+CREATE TABLE IF NOT EXISTS project_procedures (
+  project_id    TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  procedure_id  TEXT NOT NULL REFERENCES procedures(id) ON DELETE CASCADE,
+  PRIMARY KEY (project_id, procedure_id)
+);
 `;
 
 const newId = () => crypto.randomBytes(6).toString('hex');
@@ -294,10 +319,72 @@ export function openDb(file = path.join(HOME, 'village.db')) {
 		flush();
 	};
 
+	/** The procedures selected for a society or a project, by name. */
+	const chosenProcedures = (table, col, id) =>
+		db
+			.prepare(
+				`SELECT p.* FROM procedures p JOIN ${table} j ON j.procedure_id = p.id WHERE j.${col} = ? ORDER BY p.name COLLATE NOCASE`,
+			)
+			.all(id)
+			.map(rowToProcedure);
+	const replaceProcedures = (table, col, id, ids) => {
+		db.prepare(`DELETE FROM ${table} WHERE ${col} = ?`).run(id);
+		const insert = db.prepare(
+			`INSERT OR IGNORE INTO ${table} (${col}, procedure_id) SELECT ?, id FROM procedures WHERE id = ?`,
+		);
+		for (const pid of ids ?? []) insert.run(id, String(pid));
+		flush();
+	};
+
 	return {
 		raw: db,
 		flush,
 		migration,
+
+		// ----------------------------------------------------------- procedures
+		procedures() {
+			return db.prepare('SELECT * FROM procedures ORDER BY name COLLATE NOCASE').all().map(rowToProcedure);
+		},
+		procedure(id) {
+			const r = db.prepare('SELECT * FROM procedures WHERE id = ?').get(id);
+			return r ? rowToProcedure(r) : null;
+		},
+		/** Create (no id) or update one; returns its id. */
+		saveProcedure({ id, name, description = '', body = '' }) {
+			const now = Date.now();
+			if (id && db.prepare('SELECT 1 FROM procedures WHERE id = ?').get(id)) {
+				db.prepare('UPDATE procedures SET name = ?, description = ?, body = ?, updated_at = ? WHERE id = ?').run(
+					String(name),
+					String(description),
+					String(body),
+					now,
+					id,
+				);
+			} else {
+				id = newId();
+				db.prepare(
+					'INSERT INTO procedures (id, name, description, body, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)',
+				).run(id, String(name), String(description), String(body), now, now);
+			}
+			flush();
+			return id;
+		},
+		removeProcedure(id) {
+			db.prepare('DELETE FROM procedures WHERE id = ?').run(id);
+			flush();
+		},
+		societyProcedures: (societyId) => chosenProcedures('society_procedures', 'society_id', societyId),
+		setSocietyProcedures: (societyId, ids) => replaceProcedures('society_procedures', 'society_id', societyId, ids),
+		projectProcedures: (projectId) => chosenProcedures('project_procedures', 'project_id', projectId),
+		setProjectProcedures: (projectId, ids) => replaceProcedures('project_procedures', 'project_id', projectId, ids),
+		/** Who uses a procedure: shown before it is changed or deleted. */
+		procedureUsers(id) {
+			return {
+				societies: db.prepare('SELECT society_id AS id FROM society_procedures WHERE procedure_id = ?').all(id).map((r) => r.id),
+				projects: db.prepare('SELECT project_id AS id FROM project_procedures WHERE procedure_id = ?').all(id).map((r) => r.id),
+			};
+		},
+
 
 		// ------------------------------------------------------------ societies
 		addSociety(s) {
@@ -533,6 +620,14 @@ export function openDb(file = path.join(HOME, 'village.db')) {
 		},
 	};
 }
+
+const rowToProcedure = (r) => ({
+	id: r.id,
+	name: r.name,
+	description: r.description ?? '',
+	body: r.body ?? '',
+	updatedAt: r.updated_at,
+});
 
 const rowToSociety = (r) => ({ id: r.id, name: r.name, rules: r.rules ?? '', createdAt: r.created_at });
 

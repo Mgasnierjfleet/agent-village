@@ -89,3 +89,32 @@ test('a legacy manager, which codes itself, gets the rules too', () => {
 	db.setProjectRules('pfront', 'REGLE-FRONT');
 	assert.match(promptOf(roleArgs(db, { role: 'manager', missionId: 'old' })), /REGLE-FRONT/);
 });
+
+test('library procedures: chosen per society and per project, given to the right agents', () => {
+	const { db, societyId } = seed();
+	const commits = db.saveProcedure({ name: 'Commits', description: 'format', body: 'PROC-COMMITS' });
+	const angular = db.saveProcedure({ name: 'Angular', body: 'PROC-ANGULAR' });
+	const unused = db.saveProcedure({ name: 'Rust', body: 'PROC-RUST' });
+	db.setSocietyProcedures(societyId, [commits, 'inconnue']);
+	db.setProjectProcedures('pfront', [angular]);
+	db.setProjectRules('pfront', 'REGLE-FRONT');
+	assert.deepEqual(db.societyProcedures(societyId).map((p) => p.name), ['Commits']);
+
+	const dev = promptOf(roleArgs(db, { role: 'dev', missionId: 'm1', projectId: 'pfront' }));
+	assert.match(dev, /## Commits\nPROC-COMMITS/);
+	assert.match(dev, /## Angular\nPROC-ANGULAR/);
+	// The free text comes after, told apart from the library.
+	assert.match(dev, /## Règles en plus\nREGLE-FRONT/);
+	assert.doesNotMatch(dev, /PROC-RUST/);
+	const back = promptOf(roleArgs(db, { role: 'dev', missionId: 'm1', projectId: 'pback' }));
+	assert.doesNotMatch(back, /PROC-ANGULAR/);
+
+	// Edited once, every agent woken afterwards reads the new text.
+	db.saveProcedure({ id: commits, name: 'Commits', body: 'PROC-COMMITS-V2' });
+	assert.match(promptOf(roleArgs(db, { role: 'manager', missionId: 'm1' }, { port: 1 })), /PROC-COMMITS-V2/);
+
+	assert.deepEqual(db.procedureUsers(angular), { societies: [], projects: ['pfront'] });
+	db.removeProcedure(angular);
+	assert.deepEqual(db.projectProcedures('pfront'), []);
+	assert.equal(db.procedure(unused).name, 'Rust');
+});

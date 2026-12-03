@@ -464,13 +464,43 @@ async function handleMessage(msg, { db, root, ptys, pool, reaper, previews, port
 				if (!societyOf(msg.societyId)) return { ok: false, error: 'société inconnue' };
 				if (String(msg.rules ?? '').length > RULES_MAX) return { ok: false, error: 'procédures trop longues (100 000 caractères max)' };
 				db.setSocietyRules(msg.societyId, String(msg.rules ?? ''));
+				if (Array.isArray(msg.procedures)) db.setSocietyProcedures(msg.societyId, msg.procedures.map(String));
 				return { ok: true, rules: db.society(msg.societyId).rules };
 			}
 			case 'project:setRules': {
 				if (!projectOf(msg.projectId)) return { ok: false, error: 'projet inconnu' };
 				if (String(msg.rules ?? '').length > RULES_MAX) return { ok: false, error: 'procédures trop longues (100 000 caractères max)' };
 				db.setProjectRules(msg.projectId, String(msg.rules ?? ''));
+				if (Array.isArray(msg.procedures)) db.setProjectProcedures(msg.projectId, msg.procedures.map(String));
 				return { ok: true, rules: db.project(msg.projectId).rules };
+			}
+
+			// ------------------------------------------------------- procedures
+			case 'procedure:list':
+				return { ok: true, procedures: db.procedures().map((p) => ({ ...p, usedBy: db.procedureUsers(p.id) })) };
+			case 'procedure:save': {
+				const p = msg.procedure ?? {};
+				const name = String(p.name ?? '').replace(/\s+/g, ' ').trim();
+				if (!name) return { ok: false, error: 'donne un nom à la procédure' };
+				if (name.length > 80) return { ok: false, error: 'nom trop long (80 caractères max)' };
+				if (String(p.description ?? '').length > 500) return { ok: false, error: 'description trop longue (500 caractères max)' };
+				if (String(p.body ?? '').length > RULES_MAX) return { ok: false, error: 'procédure trop longue (100 000 caractères max)' };
+				if (!String(p.body ?? '').trim()) return { ok: false, error: 'écris au moins une règle' };
+				if (p.id && !db.procedure(String(p.id))) return { ok: false, error: 'procédure introuvable' };
+				const clash = db.procedures().find((x) => x.name.toLowerCase() === name.toLowerCase() && x.id !== p.id);
+				if (clash) return { ok: false, error: 'une procédure porte déjà ce nom' };
+				const id = db.saveProcedure({
+					id: p.id ? String(p.id) : undefined,
+					name,
+					description: String(p.description ?? '').trim(),
+					body: String(p.body ?? '').replace(/\r\n/g, '\n'),
+				});
+				return { ok: true, procedure: db.procedure(id) };
+			}
+			case 'procedure:remove': {
+				if (!db.procedure(String(msg.id ?? ''))) return { ok: false, error: 'procédure introuvable' };
+				db.removeProcedure(String(msg.id));
+				return { ok: true };
 			}
 			case 'society:setAgents': {
 				if (!societyOf(msg.societyId)) return { ok: false, error: 'société inconnue' };

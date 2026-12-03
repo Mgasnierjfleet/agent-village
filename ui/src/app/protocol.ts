@@ -92,6 +92,8 @@ export interface Project {
   defaultBranch: string;
   /** Procedures its devs follow, on top of the society's (free text). */
   rules: string;
+  /** Procedures from the library its devs follow, by id. */
+  procedures?: string[];
   /** What this project's devs are hired with. */
   agents: string[];
   skills: string[];
@@ -126,6 +128,8 @@ export interface Society {
   managed: boolean;
   /** Procedures every agent of the society follows (free text). */
   rules?: string;
+  /** Procedures from the library every agent follows, by id. */
+  procedures?: string[];
   /** Subagent templates this society's MANAGERS are hired with. */
   agents?: string[];
   /** Skills its managers are hired with, chosen the same way. */
@@ -176,8 +180,11 @@ export type OutboundMessage =
   | { type: 'society:remove'; id: string }
   | { type: 'society:setAgents'; societyId: string; names: string[] }
   | { type: 'society:setSkills'; societyId: string; names: string[] }
-  | { type: 'society:setRules'; societyId: string; rules: string }
-  | { type: 'project:setRules'; projectId: string; rules: string }
+  | { type: 'society:setRules'; societyId: string; rules: string; procedures?: string[] }
+  | { type: 'project:setRules'; projectId: string; rules: string; procedures?: string[] }
+  | { type: 'procedure:list' }
+  | { type: 'procedure:save'; procedure: Procedure }
+  | { type: 'procedure:remove'; id: string }
   | { type: 'project:add'; target: string; societyId?: string }
   | { type: 'project:pick' }
   | { type: 'project:remove'; id: string }
@@ -286,6 +293,27 @@ export interface SkillTemplate {
   body?: string;
   raw?: string;
   files?: string[];
+}
+
+/**
+ * A procedure from the library: rules the agents follow at all times, put
+ * into their system prompt — unlike a skill, opened only when it fits.
+ */
+export interface Procedure {
+  /** Absent until it is saved. */
+  id?: string;
+  name: string;
+  /** What it is for, in a line: shown where it is chosen. */
+  description: string;
+  body: string;
+  updatedAt?: number;
+  /** Who follows it: society and project ids. */
+  usedBy?: { societies: string[]; projects: string[] };
+}
+
+export interface ProcedureListReply extends Reply {
+  procedures?: Procedure[];
+  procedure?: Procedure;
 }
 
 export interface SkillListReply extends Reply {

@@ -35,6 +35,7 @@ import { TicketsService, titleFromTicket } from './tickets.service';
 import { missionTitle } from './pixel/layout';
 import type { BranchOption, BranchesReply, Ticket } from './protocol';
 import { ago } from './tickets-view';
+import { ProceduresService } from './procedures.service';
 
 /** `'society'`, or a project id. */
 type SelectionTarget = string;
@@ -384,7 +385,7 @@ type SelectionTarget = string;
               <app-open-folder [projectId]="p.id" [path]="p.repoPath" />
               <button type="button" class="so-btn small" (click)="openSettings(p.id)">
                 Procédures et outils
-                @if (p.rules.trim()) { <span class="so-mark" title="Ce projet a des procédures">●</span> }
+                @if (p.rules.trim() || p.procedures?.length) { <span class="so-mark" title="Ce projet a des procédures">●</span> }
               </button>
             </div>
 
@@ -439,7 +440,10 @@ type SelectionTarget = string;
         </section>
 
         <section class="so-card">
-          <h3>Procédures</h3>
+          <div class="so-row">
+            <h3>Procédures</h3>
+            <button type="button" class="so-btn small" (click)="openProcedures.emit('new')"><app-icon name="plus" [size]="12" /> Nouvelle</button>
+          </div>
           <p class="so-hint">
             @if (target() === 'society') {
               Suivies par <b>tous les agents</b> de la société : le manager et chaque dev.
@@ -447,34 +451,72 @@ type SelectionTarget = string;
               Suivies par les <b>devs de {{ targetName() }}</b>, en plus de celles de la société. Le manager les reçoit aussi pour vérifier leur travail.
             }
           </p>
-          <textarea
-            class="so-rules"
-            rows="8"
-            spellcheck="false"
-            [placeholder]="rulesPlaceholder"
-            [value]="rulesDraft()"
-            (input)="rulesDraft.set($any($event.target).value)"
-          ></textarea>
-          <div class="so-rules-bar">
-            <button type="button" class="so-btn small" (click)="mdInput.click()">Importer un .md…</button>
-            <input
-              #mdInput
-              type="file"
-              accept=".md,.markdown,.txt,text/markdown,text/plain"
-              multiple
-              hidden
-              (change)="importRules(mdInput)"
-            />
-            <span class="so-meta" [class.over]="rulesDraft().length > rulesMax">
-              {{ rulesDraft().length.toLocaleString('fr-FR') }} / {{ rulesMax.toLocaleString('fr-FR') }} caractères
-            </span>
+
+          @if (target() !== 'society' && inheritedProcedures().length) {
+            <p class="so-hint so-inherit">Déjà suivies via la société : {{ inheritedProcedures().join(', ') }}</p>
+          }
+
+          <div class="so-procs">
+            @for (p of procedureLib(); track p.id) {
+              <label class="so-proc" [class.on]="procDraft().has(p.id!)">
+                <input type="checkbox" [checked]="procDraft().has(p.id!)" (change)="toggleProc(p.id!)" />
+                <span class="so-proc-body">
+                  <span class="so-proc-name">{{ p.name }}</span>
+                  @if (p.description) { <span class="so-proc-desc">{{ p.description }}</span> }
+                </span>
+                <button type="button" class="so-proc-open" title="Ouvrir dans l’éditeur" (click)="$event.preventDefault(); openProcedures.emit(p.id!)">
+                  <app-icon name="external" [size]="12" />
+                </button>
+              </label>
+            } @empty {
+              <div class="so-proc-empty">
+                <p>Aucune procédure dans la bibliothèque.</p>
+                <button type="button" class="so-btn primary small" (click)="openProcedures.emit('new')">Écrire la première</button>
+              </div>
+            }
           </div>
+
+          <details class="so-extra" [open]="rulesDraft().trim().length > 0">
+            <summary>Règles en plus, propres à {{ target() === 'society' ? 'la société' : targetName() }}</summary>
+            <textarea
+              class="so-rules"
+              rows="5"
+              spellcheck="false"
+              [placeholder]="rulesPlaceholder"
+              [value]="rulesDraft()"
+              (input)="rulesDraft.set($any($event.target).value)"
+            ></textarea>
+            <div class="so-rules-bar">
+              <button type="button" class="so-btn small" (click)="mdInput.click()">Importer un .md…</button>
+              <input
+                #mdInput
+                type="file"
+                accept=".md,.markdown,.txt,text/markdown,text/plain"
+                multiple
+                hidden
+                (change)="importRules(mdInput)"
+              />
+              @if (rulesDraft().trim()) {
+                <button type="button" class="so-btn small" title="En faire une procédure de la bibliothèque, réutilisable ailleurs" (click)="moveToLibrary()">
+                  Transformer en procédure
+                </button>
+              }
+              <span class="so-meta" [class.over]="rulesDraft().length > rulesMax">
+                {{ rulesDraft().length.toLocaleString('fr-FR') }} / {{ rulesMax.toLocaleString('fr-FR') }}
+              </span>
+            </div>
+          </details>
+
           <p class="so-hint">
-            Un fichier importé s’ajoute à la suite du texte, sous un titre à son nom. Rien n’est enregistré avant le bouton ci-dessous.
-            Prises en compte à l’embauche et au réveil d’un agent : un agent déjà au travail ne les voit qu’après avoir été réveillé.
+            Rien n’est enregistré avant le bouton ci-dessous. Un agent déjà au travail ne voit les changements qu’après avoir été réveillé.
           </p>
           <div class="so-actions">
-            <button type="button" class="so-btn primary" [disabled]="savingRules() || !rulesChanged() || rulesDraft().length > rulesMax" (click)="saveRules()">
+            <button
+              type="button"
+              class="so-btn primary"
+              [disabled]="savingRules() || !(rulesChanged() || procChanged()) || rulesDraft().length > rulesMax"
+              (click)="saveRules()"
+            >
               {{ savingRules() ? 'Enregistrement…' : 'Enregistrer les procédures' }}
             </button>
           </div>
@@ -538,6 +580,8 @@ export class SocietyPanelComponent {
   readonly memberClick = output<Manager>();
   /** The way to connect a tracker: the Tickets view. */
   readonly openTickets = output<void>();
+  /** The procedure library, on one procedure (its id) or a new one ('new'). */
+  readonly openProcedures = output<string>();
 
   private readonly village = inject(VillageService);
   private readonly tickets = inject(TicketsService);
@@ -628,6 +672,28 @@ export class SocietyPanelComponent {
     return this.society().projects.find((p) => p.id === t)?.rules ?? '';
   });
   readonly rulesChanged = computed(() => this.rulesDraft() !== this.savedRules());
+
+  private readonly proceduresSvc = inject(ProceduresService);
+  readonly procedureLib = this.proceduresSvc.list;
+  /** Library procedures chosen for the current target, being edited. */
+  readonly procDraft = signal<Set<string>>(new Set());
+  readonly savedProcs = computed(() => {
+    const t = this.target();
+    const ids = t === 'society' ? this.society().procedures : this.society().projects.find((p) => p.id === t)?.procedures;
+    return new Set(ids ?? []);
+  });
+  readonly procChanged = computed(() => {
+    const a = this.procDraft();
+    const b = this.savedProcs();
+    return a.size !== b.size || [...a].some((x) => !b.has(x));
+  });
+  /** A project's devs already follow the society's: said, not offered twice. */
+  readonly inheritedProcedures = computed(() => {
+    const ids = new Set(this.society().procedures ?? []);
+    return this.procedureLib()
+      .filter((p) => p.id && ids.has(p.id))
+      .map((p) => p.name);
+  });
   readonly targetName = computed(() => this.society().projects.find((p) => p.id === this.target())?.name ?? '');
 
   readonly assignedAgents = computed(() => this.society().agents ?? []);
@@ -853,6 +919,7 @@ export class SocietyPanelComponent {
     ]);
     if (agents.ok) this.library.set(agents.agents ?? []);
     if (skills.ok) this.skillLibrary.set(skills.skills ?? []);
+    void this.proceduresSvc.load();
     // The hire form defaults to everything the society assigns its managers.
     this.chosen.set(new Set(this.assignedAgents()));
     this.chosenSkills.set(new Set(this.assignedSkills()));
@@ -983,6 +1050,36 @@ export class SocietyPanelComponent {
     this.draft.set(new Set(p ? p.agents : this.assignedAgents()));
     this.draftSkills.set(new Set(p ? p.skills : this.assignedSkills()));
     this.rulesDraft.set(p ? p.rules : (this.society().rules ?? ''));
+    this.procDraft.set(new Set(p ? (p.procedures ?? []) : (this.society().procedures ?? [])));
+  }
+
+  toggleProc(id: string): void {
+    const next = new Set(this.procDraft());
+    if (next.has(id)) next.delete(id);
+    else next.add(id);
+    this.procDraft.set(next);
+  }
+
+  /**
+   * The free text becomes a library procedure, chosen here in its place:
+   * written once, it can then be given to other societies and projects.
+   */
+  async moveToLibrary(): Promise<void> {
+    const body = this.rulesDraft().trim();
+    if (!body) return;
+    const owner = this.target() === 'society' ? this.society().name : this.targetName();
+    const taken = new Set(this.procedureLib().map((p) => p.name.toLowerCase()));
+    let name = `Règles ${owner}`;
+    for (let i = 2; taken.has(name.toLowerCase()); i++) name = `Règles ${owner} ${i}`;
+    const r = await this.proceduresSvc.save({ name, description: '', body });
+    if (!r.ok || !r.procedure?.id) {
+      this.say(r.error ?? 'échec', 'err');
+      return;
+    }
+    this.procDraft.set(new Set([...this.procDraft(), r.procedure.id]));
+    this.rulesDraft.set('');
+    await this.saveRules();
+    this.say(`procédure « ${name} » créée : renomme-la dans la bibliothèque`, 'ok');
   }
 
   /** Switching tabs reloads the settings drafts from what is saved. */
@@ -1029,10 +1126,12 @@ export class SocietyPanelComponent {
     this.savingRules.set(true);
     const t = this.target();
     const rules = this.rulesDraft();
+    const procedures = [...this.procDraft()];
     const r =
       t === 'society'
-        ? await this.village.send<Reply>({ type: 'society:setRules', societyId: this.society().id, rules })
-        : await this.village.send<Reply>({ type: 'project:setRules', projectId: t, rules });
+        ? await this.village.send<Reply>({ type: 'society:setRules', societyId: this.society().id, rules, procedures })
+        : await this.village.send<Reply>({ type: 'project:setRules', projectId: t, rules, procedures });
+    if (r.ok) void this.proceduresSvc.load();
     this.savingRules.set(false);
     this.say(r.ok ? 'procédures enregistrées' : (r.error ?? 'échec'), r.ok ? 'ok' : 'err');
   }

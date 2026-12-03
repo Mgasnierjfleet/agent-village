@@ -20,6 +20,8 @@ import { NotifyService } from './notify.service';
 import type { ScreenSpot } from './pixel/layout';
 import type { AddSocietyReply, AgentListReply, PickFolderReply, Manager, PreviewReply, Society } from './protocol';
 import { SkillsViewComponent } from './skills-view';
+import { ProceduresViewComponent } from './procedures-view';
+import { ProceduresService } from './procedures.service';
 import { SocietyComponent } from './society';
 import { TerminalComponent } from './terminal';
 import { TicketsViewComponent } from './tickets-view';
@@ -37,6 +39,7 @@ type NoticeKind = 'ok' | 'err' | 'busy' | '';
   imports: [
     AgentsViewComponent,
     SkillsViewComponent,
+    ProceduresViewComponent,
     SocietyComponent,
     SocietyPanelComponent,
     TerminalComponent,
@@ -127,6 +130,9 @@ type NoticeKind = 'ok' | 'err' | 'busy' | '';
         <button type="button" [class.on]="view() === 'skills'" (click)="view.set('skills')">
           <app-icon class="sb-icon" name="skills" /><span class="sb-label">Skills</span>
         </button>
+        <button type="button" [class.on]="view() === 'procedures'" (click)="view.set('procedures')">
+          <app-icon class="sb-icon" name="rules" /><span class="sb-label">Procédures</span>
+        </button>
         <div class="sb-foot">
           @for (s of societies(); track s.id) {
             <button type="button" class="sb-soc" [class.on]="view() === 'village' && selected() === s.id" (click)="view.set('village'); ticketsFor.set(null); selected.set(s.id)">
@@ -143,6 +149,8 @@ type NoticeKind = 'ok' | 'err' | 'busy' | '';
         <app-tickets-view [societies]="societies()" />
       } @else if (view() === 'skills') {
         <app-skills-view />
+      } @else if (view() === 'procedures') {
+        <app-procedures-view />
       } @else if (view() === 'village' && !broken()) {
         <!-- The map replaces the cards; the list view keeps the dense read. -->
         <app-village-canvas
@@ -165,6 +173,7 @@ type NoticeKind = 'ok' | 'err' | 'busy' | '';
             (hire)="hireManager(s, $event)"
             (memberClick)="onManagerClick($event)"
             (openTickets)="view.set('tickets')"
+            (openProcedures)="openProcedures($event)"
           />
         }
       } @else {
@@ -229,7 +238,14 @@ export class App {
   protected readonly notify = inject(NotifyService);
   private readonly terminal = viewChild.required(TerminalComponent);
 
-  readonly view = signal<'village' | 'list' | 'tickets' | 'agents' | 'skills'>('village');
+  readonly view = signal<'village' | 'list' | 'tickets' | 'agents' | 'skills' | 'procedures'>('village');
+  private readonly procedures = inject(ProceduresService);
+
+  /** From a society's settings: the library, on one procedure or a new one. */
+  openProcedures(focus: string): void {
+    this.procedures.focus.set(focus);
+    this.view.set('procedures');
+  }
 
   /** Template names offered when hiring; loaded once, refreshed on view. */
   readonly agentNames = signal<string[]>([]);

@@ -94,6 +94,8 @@ export function buildWorld({
 				origin: p.origin,
 				defaultBranch: p.defaultBranch,
 				rules: p.rules ?? '',
+				// Ids from the procedure library, on top of the free text.
+				procedures: db.projectProcedures ? db.projectProcedures(p.id).map((x) => x.id) : [],
 				// What this project's devs are hired with.
 				agents: db.projectAgents(p.id),
 				skills: db.projectSkills(p.id),
@@ -121,6 +123,7 @@ export function buildWorld({
 				id: s.id,
 				name: s.name,
 				rules: s.rules ?? '',
+				procedures: db.societyProcedures ? db.societyProcedures(s.id).map((x) => x.id) : [],
 				managed: true,
 				// The templates this society's MANAGERS are hired with, so the hire
 				// form offers a short list rather than the whole library.

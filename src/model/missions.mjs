@@ -150,13 +150,33 @@ export function missionGuide({ mission, society, projects }) {
  */
 export function rulesBlock({ society, projects = [] }) {
 	const out = [];
-	const own = String(society?.rules ?? '').trim();
+	const own = rulesOf(society);
 	if (own) out.push(`PROCÉDURES DE LA SOCIÉTÉ « ${society.name} » (à respecter strictement) :`, own);
 	for (const p of projects) {
-		const r = String(p?.rules ?? '').trim();
+		const r = rulesOf(p);
 		if (r) out.push(`PROCÉDURES DU PROJET « ${p.name} »${p.folder ? ` (${p.folder}/)` : ''} (à respecter strictement) :`, r);
 	}
 	return out.length ? ['', ...out].join('\n') : '';
+}
+
+/**
+ * A society's or a project's rules: the procedures chosen from the library,
+ * each under its name, then the free text written for it alone.
+ */
+export function rulesOf(entity) {
+	const parts = (entity?.procedures ?? [])
+		.filter((p) => String(p?.body ?? '').trim())
+		.map((p) => `## ${p.name}\n${String(p.body).trim()}`);
+	const own = String(entity?.rules ?? '').trim();
+	if (own) parts.push(parts.length ? `## Règles en plus\n${own}` : own);
+	return parts.join('\n\n');
+}
+
+/** A society or a project with the text of its chosen procedures. */
+export function withProcedures(db, entity, kind) {
+	if (!entity || !db?.societyProcedures) return entity;
+	const procedures = kind === 'society' ? db.societyProcedures(entity.id) : db.projectProcedures(entity.id);
+	return { ...entity, procedures };
 }
 
 export function managerPrompt({ mission, society, projects }) {
@@ -199,7 +219,7 @@ export function missionProjectsDetailed(db, mission) {
 	return db
 		.missionProjects(mission.id)
 		.map((mp) => {
-			const p = db.project(mp.projectId);
+			const p = withProcedures(db, db.project(mp.projectId), 'project');
 			return p ? { ...p, folder: mp.folder, worktreePath: mp.worktreePath } : null;
 		})
 		.filter(Boolean);
@@ -255,13 +275,13 @@ export function writeMcpConfig(mission, { port }) {
 export function roleArgs(db, member, { port } = {}) {
 	const mission = db.mission(member.missionId);
 	if (!mission) return [];
-	const society = db.society(mission.societyId);
+	const society = withProcedures(db, db.society(mission.societyId), 'society');
 	if (mission.legacy) {
 		const prompt = legacyPrompt({ society, projects: missionProjectsDetailed(db, mission) });
 		return prompt ? ['--append-system-prompt', prompt] : [];
 	}
 	if (member.role === 'dev') {
-		const project = db.project(member.projectId);
+		const project = withProcedures(db, db.project(member.projectId), 'project');
 		const mp = db.missionProjects(mission.id).find((x) => x.projectId === member.projectId);
 		if (!project || !mp) return [];
 		return ['--append-system-prompt', devPrompt({ mission, project, folder: mp.folder, society })];
