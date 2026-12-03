@@ -390,11 +390,16 @@ export function openDb(file = path.join(HOME, 'village.db')) {
 		// ------------------------------------------------------------- missions
 		addMission(m) {
 			db.prepare(
-				`INSERT INTO missions (id, society_id, text, branch, dir, legacy, created_at)
-				 VALUES (?, ?, ?, ?, ?, ?, ?)`,
-			).run(m.id, m.societyId, m.text, m.branch, m.dir, m.legacy ? 1 : 0, Date.now());
+				`INSERT INTO missions (id, society_id, title, text, branch, dir, legacy, created_at)
+				 VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+			).run(m.id, m.societyId, String(m.title ?? ''), m.text, m.branch, m.dir, m.legacy ? 1 : 0, Date.now());
 			flush();
 			return m.id;
+		},
+		/** A mission's short name: what the village calls its team. */
+		setMissionTitle(id, title) {
+			db.prepare('UPDATE missions SET title = ? WHERE id = ?').run(String(title ?? ''), id);
+			flush();
 		},
 		removeMission(id) {
 			db.prepare('DELETE FROM missions WHERE id = ?').run(id);
@@ -539,6 +544,7 @@ function addMissingColumns(db) {
 	const added = [
 		['societies', 'rules', "TEXT NOT NULL DEFAULT ''"],
 		['projects', 'rules', "TEXT NOT NULL DEFAULT ''"],
+		['missions', 'title', "TEXT NOT NULL DEFAULT ''"],
 	];
 	for (const [table, col, type] of added) {
 		const has = db.prepare(`PRAGMA table_info(${table})`).all().some((c) => c.name === col);
@@ -560,6 +566,7 @@ const rowToProject = (r) => ({
 const rowToMission = (r) => ({
 	id: r.id,
 	societyId: r.society_id,
+	title: r.title ?? '',
 	text: r.text,
 	branch: r.branch,
 	dir: r.dir,

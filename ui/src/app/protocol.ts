@@ -107,6 +107,9 @@ export interface MissionProject {
 /** One branch name, one directory, a worktree per project it spans. */
 export interface Mission {
   id: string;
+  /** Its short name; empty for missions created before titles existed. */
+  title?: string;
+  /** The whole brief the manager started from. */
   text: string;
   branch: string;
   dir: string;
@@ -186,6 +189,11 @@ export type OutboundMessage =
       societyId: string;
       projectIds: string[];
       mission: string;
+      title?: string;
+      /** An existing branch to work on; empty for a new one. */
+      branch?: string;
+      /** Staged uploads, by id: they move into the mission's folder. */
+      attachments?: string[];
       agents?: string[];
       skills?: string[];
     }
@@ -218,6 +226,21 @@ export type OutboundMessage =
   | { type: 'manager:tree'; managerId: string }
   | { type: 'manager:fileDiff'; managerId: string; path: string }
   | { type: 'manager:dismiss'; managerId: string; force?: boolean; withDevs?: boolean }
+  | { type: 'mission:rename'; missionId: string; title: string }
+  | { type: 'attachment:discard'; id: string }
+  | { type: 'branches:list'; projectIds: string[]; fetch?: boolean }
+  | { type: 'tickets:status' }
+  | { type: 'tickets:list' }
+  | { type: 'tickets:detail'; ref: string }
+  | { type: 'tickets:disconnect' }
+  | {
+      type: 'tickets:connect';
+      provider: TicketProvider;
+      site: string;
+      project?: string;
+      email?: string;
+      token: string;
+    }
   | { type: 'preview:start'; managerId?: string; projectId?: string }
   | { type: 'preview:stop'; managerId?: string; projectId?: string }
   | { type: 'preview:status'; managerId?: string; projectId?: string }
@@ -267,6 +290,57 @@ export interface SkillTemplate {
 
 export interface SkillListReply extends Reply {
   skills?: SkillTemplate[];
+}
+
+// ----------------------------------------------------------------- branches
+
+/** A branch a mission could start on, and the projects that already have it. */
+export interface BranchOption {
+  name: string;
+  /** Last commit, in ms. */
+  date: number;
+  subject: string;
+  projects: { id: string; name: string; local: boolean; remote: string | null }[];
+  /** Worktrees that already have it open: git will not open it twice. */
+  inUse: { project: string; path: string }[];
+}
+
+export interface BranchesReply extends Reply {
+  branches?: BranchOption[];
+  errors?: string[];
+}
+
+// ------------------------------------------------------------------ tickets
+
+export type TicketProvider = 'azure' | 'jira';
+/** Three columns every tracker maps to. */
+export type TicketStage = 'todo' | 'doing' | 'review' | 'done';
+
+/** One ticket, the same shape whether it came from Azure DevOps or Jira. */
+export interface Ticket {
+  id: string;
+  /** `#123` on Azure, `APP-12` on Jira. */
+  key: string;
+  title: string;
+  type: string;
+  state: string;
+  stage: TicketStage;
+  priority: string | null;
+  project: string;
+  sprint: string | null;
+  updated: string | null;
+  url: string;
+}
+
+/** What the page knows of the connection: never the token. */
+export interface TicketsReply extends Reply {
+  connected?: boolean;
+  provider?: TicketProvider;
+  site?: string;
+  project?: string | null;
+  email?: string | null;
+  user?: string | null;
+  tickets?: Ticket[];
 }
 
 /** Every reply carries `ok`; the rest depends on the message. */

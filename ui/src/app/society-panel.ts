@@ -11,7 +11,7 @@
  * working in it. They are edited in one place, with a target picker, because
  * they are the same decision asked of different people.
  */
-import { ChangeDetectionStrategy, Component, computed, inject, input, output, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, effect, inject, input, output, signal, untracked } from '@angular/core';
 import { OpenFolderComponent } from './open-folder';
 import { PreviewComponent } from './preview';
 import type {
@@ -29,6 +29,12 @@ import type {
   Society,
 } from './protocol';
 import { VillageService } from './village.service';
+import { TicketPickerComponent } from './ticket-picker';
+import { IconComponent } from './icon';
+import { TicketsService, titleFromTicket } from './tickets.service';
+import { missionTitle } from './pixel/layout';
+import type { BranchOption, BranchesReply, Ticket } from './protocol';
+import { ago } from './tickets-view';
 
 /** `'society'`, or a project id. */
 type SelectionTarget = string;
@@ -36,7 +42,7 @@ type SelectionTarget = string;
 @Component({
   selector: 'app-society-panel',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [OpenFolderComponent, PreviewComponent],
+  imports: [OpenFolderComponent, PreviewComponent, TicketPickerComponent, IconComponent],
   host: { class: 'sp-panel' },
   template: `
     <header class="so-head">
@@ -87,18 +93,92 @@ type SelectionTarget = string;
           </div>
         } @else {
           @if (!composing()) {
-            <button type="button" class="so-btn primary block" (click)="composing.set(true)">＋ Nouvelle mission</button>
+            <div class="so-newmission">
+              <button type="button" class="so-btn primary" (click)="composing.set(true)">＋ Nouvelle mission</button>
+              <button type="button" class="so-btn" (click)="composing.set(true); pickingTicket.set(true)" title="Partir d’un ticket Azure DevOps ou Jira">
+                Depuis un ticket
+              </button>
+            </div>
           } @else {
-            <form class="so-card so-compose" (submit)="submit($event)">
+            <form
+              class="so-card so-compose"
+              [class.dropping]="dropping()"
+              (submit)="submit($event)"
+              (dragover)="onDragOver($event)"
+              (dragleave)="dropping.set(false)"
+              (drop)="onDrop($event)"
+            >
+              <!-- A mission can start from a ticket: its title, link and description become the brief. -->
+              @if (fromTicket(); as t) {
+                <div class="so-ticket">
+                  <span class="so-ticket-key">{{ t.key }}</span>
+                  <span class="so-ticket-title">{{ t.title }}</span>
+                  <a class="so-ticket-open" [href]="t.url" target="_blank" rel="noopener" [title]="'Ouvrir ' + t.key + ' dans ' + (t.url.includes('atlassian') ? 'Jira' : 'le navigateur')">
+                    <app-icon name="external" [size]="12" /> Voir le ticket
+                  </a>
+                  <button type="button" class="so-ticket-x" title="Ne plus partir de ce ticket" (click)="dropTicket()">✕</button>
+                </div>
+              } @else if (briefing()) {
+                <p class="so-hint"><span class="tk-spin"></span> Lecture du ticket…</p>
+              } @else if (pickingTicket()) {
+                <div class="so-ticket-pick">
+                  <div class="so-ticket-pick-head">
+                    <span class="so-label">Partir d’un ticket</span>
+                    <button type="button" class="so-link" (click)="pickingTicket.set(false)">Écrire à la main</button>
+                  </div>
+                  <app-ticket-picker action="Choisir" [taken]="takenTickets()" (pick)="useTicket($event.ticket, $event.brief)" (connect)="openTickets.emit()" />
+                </div>
+              } @else {
+                <button type="button" class="so-link so-from-ticket" (click)="pickingTicket.set(true)"><app-icon name="ticket" [size]="13" /> Partir d’un ticket</button>
+              }
+              <label class="so-label" for="so-title">Titre</label>
+              <input
+                id="so-title"
+                type="text"
+                class="so-input"
+                maxlength="120"
+                placeholder="Ex. : Connexion Google"
+                [value]="missionTitle()"
+                (input)="missionTitle.set($any($event.target).value)"
+                [disabled]="busy()"
+              />
               <label class="so-label" for="so-mission">Que doit faire l’équipe ?</label>
               <textarea
                 id="so-mission"
-                rows="3"
+                [rows]="fromTicket() ? 9 : 3"
                 placeholder="Ex. : ajouter la connexion Google côté front et back"
                 [value]="missionText()"
                 (input)="missionText.set($any($event.target).value)"
+                (paste)="onPaste($event)"
                 [disabled]="busy()"
               ></textarea>
+
+              <!-- Files the team should look at: screenshots, specs, logs. -->
+              <div class="so-files">
+                @for (f of files(); track f.key) {
+                  <div class="so-file" [class.err]="f.state === 'err'" [title]="f.error ?? f.name">
+                    @if (f.preview) {
+                      <img class="so-file-thumb" [src]="f.preview" alt="" />
+                    } @else {
+                      <span class="so-file-thumb so-file-ext">{{ ext(f.name) }}</span>
+                    }
+                    <span class="so-file-text">
+                      <span class="so-file-name">{{ f.name }}</span>
+                      <span class="so-file-size">
+                        @if (f.state === 'uploading') { <span class="tk-spin"></span> envoi… }
+                        @else if (f.state === 'err') { {{ f.error }} }
+                        @else { {{ size(f.size) }} }
+                      </span>
+                    </span>
+                    <button type="button" class="so-file-x" title="Retirer" (click)="removeFile(f.key)">✕</button>
+                  </div>
+                }
+                <label class="so-attach">
+                  <input type="file" multiple hidden (change)="onPick($event)" [disabled]="busy()" />
+                  <app-icon name="plus" [size]="12" /> Joindre des fichiers
+                  <span>images, PDF, logs… · glisser-déposer ou coller une capture</span>
+                </label>
+              </div>
 
               <span class="so-label">Projets concernés</span>
               <div class="so-toggles">
@@ -114,6 +194,71 @@ type SelectionTarget = string;
                   </button>
                 }
               </div>
+
+              <!-- The branch: a new one, or one that already exists (a ticket's, a colleague's). -->
+              <span class="so-label">Branche</span>
+              @if (branchMode() === 'new' && ticketBranch(); as tb) {
+                <div class="so-branch-hint">
+                  <app-icon name="branch" [size]="13" />
+                  <span>Une branche existe déjà pour {{ fromTicket()?.key }} : <code>{{ tb.name }}</code></span>
+                  <button type="button" class="so-link" (click)="useBranch(tb.name)">Utiliser</button>
+                </div>
+              }
+              <div class="so-seg" role="radiogroup" aria-label="Branche de la mission">
+                <button type="button" role="radio" [class.on]="branchMode() === 'new'" [attr.aria-checked]="branchMode() === 'new'" (click)="branchMode.set('new')">
+                  Nouvelle branche
+                </button>
+                <button type="button" role="radio" [class.on]="branchMode() === 'existing'" [attr.aria-checked]="branchMode() === 'existing'" (click)="branchMode.set('existing')">
+                  Branche existante
+                </button>
+              </div>
+              @if (branchMode() === 'existing') {
+                @if (!chosenProjects().size) {
+                  <p class="so-hint">Coche d’abord les projets : on cherche la branche dans leurs dépôts.</p>
+                } @else if (chosenBranch(); as b) {
+                  <div class="so-ticket">
+                    <app-icon name="branch" [size]="13" />
+                    <span class="so-ticket-title so-mono">{{ b }}</span>
+                    <button type="button" class="so-ticket-x" title="Choisir une autre branche" (click)="chosenBranch.set('')">✕</button>
+                  </div>
+                  @if (missingIn(b).length) {
+                    <p class="so-hint">Absente de {{ missingIn(b).join(', ') }} : elle y sera créée depuis la branche de base.</p>
+                  }
+                } @else {
+                  <div class="tp-tools">
+                    <label class="tk-search">
+                      <app-icon name="search" [size]="13" />
+                      <input type="search" placeholder="Chercher une branche… (n° de ticket, nom)" [value]="branchQuery()"
+                        (input)="branchQuery.set($any($event.target).value)" (keydown.enter)="$event.preventDefault()" />
+                    </label>
+                    <button type="button" class="tp-refresh" title="Récupérer les branches distantes (git fetch)" [disabled]="branchesBusy()" (click)="loadBranches(true)">
+                      <app-icon name="refresh" [size]="13" [class.tk-turning]="branchesBusy()" />
+                    </button>
+                  </div>
+                  <div class="so-branches">
+                    @for (b of shownBranches(); track b.name) {
+                      <button type="button" class="so-branch" [disabled]="b.inUse.length > 0" (click)="useBranch(b.name)"
+                        [title]="b.inUse.length ? 'Déjà ouverte : ' + b.inUse[0].path : b.subject">
+                        <span class="so-branch-name">{{ b.name }}</span>
+                        <span class="so-branch-meta">
+                          @if (b.inUse.length) { <span class="so-branch-busy">déjà ouverte</span> }
+                          @for (p of b.projects; track p.id) {
+                            <span class="so-branch-proj" [title]="p.local ? 'locale' : 'sur ' + p.remote">{{ p.name }}{{ p.local ? '' : ' ☁' }}</span>
+                          }
+                          <span class="so-branch-when">{{ when(b.date) }}</span>
+                        </span>
+                      </button>
+                    } @empty {
+                      <p class="tp-note">
+                        @if (branchesBusy()) { <span class="tk-spin"></span> Lecture des branches… }
+                        @else if (branchQuery()) { Aucune branche ne correspond. Essaie ↻ pour récupérer celles du remote. }
+                        @else { Aucune branche à part la branche de base. }
+                      </p>
+                    }
+                  </div>
+                  @if (branchErrors().length) { <p class="so-hint so-err">{{ branchErrors().join(' · ') }}</p> }
+                }
+              }
 
               @if (assignedAgents().length || assignedSkills().length) {
                 <details class="so-more">
@@ -135,13 +280,13 @@ type SelectionTarget = string;
 
               <p class="so-hint">Un manager coordonne, puis embauche un dev par projet coché.</p>
               <div class="so-actions">
-                <button type="button" class="so-btn ghost" (click)="composing.set(false)">Annuler</button>
+                <button type="button" class="so-btn ghost" (click)="cancelCompose()">Annuler</button>
                 <button
                   type="submit"
                   class="so-btn primary"
-                  [disabled]="busy() || !missionText().trim() || !chosenProjects().size"
+                  [disabled]="busy() || uploading() || !missionText().trim() || !chosenProjects().size || (branchMode() === 'existing' && !chosenBranch())"
                 >
-                  {{ busy() ? 'Préparation…' : 'Lancer la mission' }}
+                  {{ busy() ? 'Préparation…' : uploading() ? 'Envoi des fichiers…' : 'Lancer la mission' }}
                 </button>
               </div>
             </form>
@@ -149,8 +294,29 @@ type SelectionTarget = string;
 
           @for (m of society().missions; track m.id) {
             <article class="so-card so-mission">
-              <h3 [title]="m.text">{{ m.text }}</h3>
-              <p class="so-meta"><span class="so-mono">{{ m.branch }}</span></p>
+              @if (renamingMission() === m.id) {
+                <input
+                  #missionName
+                  type="text"
+                  class="so-input so-mission-rename"
+                  maxlength="120"
+                  [value]="nameOf(m)"
+                  (keydown.enter)="renameMission(m, missionName.value)"
+                  (keydown.escape)="renamingMission.set(null)"
+                  (blur)="renameMission(m, missionName.value)"
+                  autofocus
+                />
+              } @else {
+                <h3 [title]="'Cliquer pour renommer\n\n' + m.text" (click)="renamingMission.set(m.id)">{{ nameOf(m) }}</h3>
+              }
+              <p class="so-meta">
+                <span class="so-mono">{{ m.branch }}</span>
+                @if (ticketUrl(m); as url) {
+                  <a class="so-ticket-open small" [href]="url" target="_blank" rel="noopener" title="Ouvrir le ticket de cette mission">
+                    <app-icon name="ticket" [size]="12" /> Ticket
+                  </a>
+                }
+              </p>
 
               <ul class="so-team">
                 @for (mem of membersOf(m); track mem.id) {
@@ -368,10 +534,20 @@ export class SocietyPanelComponent {
 
   readonly close = output<void>();
   readonly remove = output<void>();
-  readonly hire = output<{ mission: string; projectIds: string[]; agents: string[]; skills: string[] }>();
+  readonly hire = output<{ mission: string; title: string; branch: string; attachments: string[]; projectIds: string[]; agents: string[]; skills: string[] }>();
   readonly memberClick = output<Manager>();
+  /** The way to connect a tracker: the Tickets view. */
+  readonly openTickets = output<void>();
 
   private readonly village = inject(VillageService);
+  private readonly tickets = inject(TicketsService);
+
+  /** The ticket the mission being composed starts from. */
+  readonly fromTicket = signal<Ticket | null>(null);
+  readonly pickingTicket = signal(false);
+  /** Reading a ticket's description, when the map's board sent one here. */
+  readonly briefing = signal(false);
+  readonly takenTickets = computed(() => this.tickets.inMission(this.society()));
 
   readonly busy = signal(false);
   readonly adding = signal(false);
@@ -388,6 +564,40 @@ export class SocietyPanelComponent {
   readonly tab = signal<'missions' | 'projects' | 'settings'>('missions');
   readonly composing = signal(false);
   readonly missionText = signal('');
+  /** The mission's short name: the team's name on the map. */
+  readonly missionTitle = signal('');
+  /** Files attached to the mission being composed, uploaded as soon as chosen. */
+  readonly files = signal<AttachedFile[]>([]);
+  readonly uploading = computed(() => this.files().some((f) => f.state === 'uploading'));
+  readonly dropping = signal(false);
+
+  /** A new branch, or one that already exists in the projects' repositories. */
+  readonly branchMode = signal<'new' | 'existing'>('new');
+  readonly chosenBranch = signal('');
+  readonly branchQuery = signal('');
+  readonly branches = signal<BranchOption[]>([]);
+  readonly branchesBusy = signal(false);
+  readonly branchErrors = signal<string[]>([]);
+  /** Which projects the list was read for: re-read when the choice changes. */
+  private branchesFor = '';
+
+  readonly shownBranches = computed(() => {
+    const words = this.branchQuery().toLowerCase().split(/\s+/).filter(Boolean);
+    return this.branches()
+      .filter((b) => words.every((w) => b.name.toLowerCase().includes(w)))
+      .slice(0, 60);
+  });
+
+  /** The branch an existing ticket already has, found by its number. */
+  readonly ticketBranch = computed(() => {
+    const t = this.fromTicket();
+    if (!t) return null;
+    const ref = ticketRef(t.key);
+    return this.branches().find((b) => !b.inUse.length && ref.test(b.name)) ?? null;
+  });
+
+  /** The mission whose title is being edited. */
+  readonly renamingMission = signal<string | null>(null);
   readonly renaming = signal(false);
   /** The mission whose "add a dev" form is open. */
   readonly devFormFor = signal<string | null>(null);
@@ -426,6 +636,214 @@ export class SocietyPanelComponent {
 
   constructor() {
     void this.loadLibraries();
+    // The branch list follows the chosen projects, read when it is needed:
+    // the existing-branch picker is open, or a ticket might have one.
+    effect(() => {
+      const wanted = this.composing() && (this.branchMode() === 'existing' || this.fromTicket() !== null);
+      const key = [...this.chosenProjects()].sort().join(',');
+      if (!wanted) return;
+      untracked(() => {
+        if (key !== this.branchesFor) void this.loadBranches();
+      });
+    });
+    // A ticket sent from the map's board or the Tickets view: open the form on it.
+    effect(() => {
+      const p = this.tickets.pending();
+      if (!p || p.societyId !== this.society().id) return;
+      untracked(() => {
+        this.tickets.pending.set(null);
+        void this.composeFrom(p.ticket, p.brief);
+      });
+    });
+  }
+
+  private async composeFrom(t: Ticket, ready?: string): Promise<void> {
+    this.tab.set('missions');
+    this.composing.set(true);
+    this.pickingTicket.set(false);
+    this.fromTicket.set(null);
+    this.briefing.set(true);
+    const brief = ready ?? (await this.tickets.brief(t));
+    this.briefing.set(false);
+    this.useTicket(t, brief);
+  }
+
+  useTicket(t: Ticket, brief: string): void {
+    this.fromTicket.set(t);
+    this.pickingTicket.set(false);
+    this.missionText.set(brief);
+    this.missionTitle.set(titleFromTicket(t));
+    // Branches are usually named after their ticket: search by its number.
+    this.branchQuery.set(t.key.replace(/^#/, ''));
+    // A project named like the ticket's is most likely the one concerned.
+    const match = this.society().projects.filter((p) => p.name.toLowerCase() === t.project.toLowerCase());
+    if (match.length && !this.chosenProjects().size) this.chosenProjects.set(new Set(match.map((p) => p.id)));
+  }
+
+  dropTicket(): void {
+    this.fromTicket.set(null);
+    this.missionText.set('');
+    this.missionTitle.set('');
+  }
+
+  /** The ticket a mission started from: its brief carries the link (see `missionFromTicket`). */
+  ticketUrl(m: Mission): string | null {
+    const url = /^Ticket : (https?:\/\/\S+)$/m.exec(m.text)?.[1] ?? null;
+    return url;
+  }
+
+  nameOf(m: Mission): string {
+    return missionTitle(m);
+  }
+
+  async renameMission(m: Mission, value: string): Promise<void> {
+    if (this.renamingMission() !== m.id) return;
+    this.renamingMission.set(null);
+    const title = value.replace(/\s+/g, ' ').trim();
+    if (title === (m.title ?? '').trim() || (!title && !m.title)) return;
+    const r = await this.village.send({ type: 'mission:rename', missionId: m.id, title });
+    if (!r.ok) this.say(r.error ?? 'renommage impossible', 'err');
+  }
+
+  // --------------------------------------------------------- attachments
+
+  onPick(e: Event): void {
+    const input = e.target as HTMLInputElement;
+    this.attach([...(input.files ?? [])]);
+    input.value = '';
+  }
+
+  onDragOver(e: DragEvent): void {
+    if (!e.dataTransfer?.types.includes('Files')) return;
+    e.preventDefault();
+    this.dropping.set(true);
+  }
+
+  onDrop(e: DragEvent): void {
+    if (!e.dataTransfer?.files.length) return;
+    e.preventDefault();
+    this.dropping.set(false);
+    this.attach([...e.dataTransfer.files]);
+  }
+
+  /** A screenshot pasted into the brief becomes an attachment, not text. */
+  onPaste(e: ClipboardEvent): void {
+    const images = [...(e.clipboardData?.files ?? [])].filter((f) => f.type.startsWith('image/'));
+    if (!images.length) return;
+    e.preventDefault();
+    const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
+    this.attach(images.map((f, i) => new File([f], `capture-${stamp}${i ? `-${i + 1}` : ''}.${f.type.split('/')[1] || 'png'}`, { type: f.type })));
+  }
+
+  private attach(list: File[]): void {
+    const room = MAX_FILES - this.files().length;
+    if (list.length > room) this.say(`${MAX_FILES} fichiers au plus par mission`, 'err');
+    for (const file of list.slice(0, Math.max(0, room))) {
+      const key = `${Date.now()}-${Math.random()}`;
+      const entry: AttachedFile = {
+        key,
+        name: file.name,
+        size: file.size,
+        state: 'uploading',
+        preview: file.type.startsWith('image/') ? URL.createObjectURL(file) : undefined,
+      };
+      if (file.size > MAX_FILE_BYTES) {
+        entry.state = 'err';
+        entry.error = 'trop lourd (25 Mo max)';
+        this.files.update((l) => [...l, entry]);
+        continue;
+      }
+      this.files.update((l) => [...l, entry]);
+      void this.village.upload(file).then((r) => {
+        this.files.update((l) =>
+          l.map((f) =>
+            f.key !== key ? f : r.ok ? { ...f, id: r.id, name: r.name ?? f.name, state: 'ok' } : { ...f, state: 'err', error: r.error ?? 'envoi impossible' },
+          ),
+        );
+        // Removed while it was uploading: drop what the daemon kept.
+        if (r.ok && r.id && !this.files().some((f) => f.key === key)) void this.village.send({ type: 'attachment:discard', id: r.id });
+      });
+    }
+  }
+
+  removeFile(key: string): void {
+    const f = this.files().find((x) => x.key === key);
+    if (!f) return;
+    if (f.preview) URL.revokeObjectURL(f.preview);
+    if (f.id) void this.village.send({ type: 'attachment:discard', id: f.id });
+    this.files.update((l) => l.filter((x) => x.key !== key));
+  }
+
+  /** `discard`: also tell the daemon to drop what it staged. */
+  private clearFiles(discard: boolean): void {
+    for (const f of this.files()) {
+      if (f.preview) URL.revokeObjectURL(f.preview);
+      if (discard && f.id) void this.village.send({ type: 'attachment:discard', id: f.id });
+    }
+    this.files.set([]);
+  }
+
+  ext(name: string): string {
+    const e = name.includes('.') ? name.split('.').pop()! : '';
+    return (e || 'fic').slice(0, 4).toUpperCase();
+  }
+
+  size(bytes: number): string {
+    if (bytes < 1024) return `${bytes} o`;
+    if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} Ko`;
+    return `${(bytes / 1024 / 1024).toFixed(1).replace('.', ',')} Mo`;
+  }
+
+  // ------------------------------------------------------------ branches
+
+  async loadBranches(fetch = false): Promise<void> {
+    const ids = [...this.chosenProjects()];
+    if (!ids.length) {
+      this.branches.set([]);
+      this.branchesFor = '';
+      return;
+    }
+    const key = ids.sort().join(',');
+    this.branchesFor = key;
+    this.branchesBusy.set(true);
+    const r = await this.village.send<BranchesReply>({ type: 'branches:list', projectIds: ids, fetch });
+    // The projects changed while this was reading: a newer read is coming.
+    if (this.branchesFor !== key) return;
+    this.branchesBusy.set(false);
+    this.branches.set(r.ok ? (r.branches ?? []) : []);
+    this.branchErrors.set(r.ok ? (r.errors ?? []) : [r.error ?? 'lecture des branches impossible']);
+  }
+
+  useBranch(name: string): void {
+    this.branchMode.set('existing');
+    this.chosenBranch.set(name);
+  }
+
+  /** Projects of the mission that do not have this branch yet. */
+  missingIn(name: string): string[] {
+    const b = this.branches().find((x) => x.name === name);
+    const have = new Set(b?.projects.map((p) => p.id) ?? []);
+    return this.society()
+      .projects.filter((p) => this.chosenProjects().has(p.id) && !have.has(p.id))
+      .map((p) => p.name);
+  }
+
+  when(ms: number): string {
+    return ms ? ago(new Date(ms).toISOString()) : '';
+  }
+
+  private resetBranch(): void {
+    this.branchMode.set('new');
+    this.chosenBranch.set('');
+    this.branchQuery.set('');
+  }
+
+  cancelCompose(): void {
+    this.resetBranch();
+    this.clearFiles(true);
+    this.composing.set(false);
+    this.pickingTicket.set(false);
+    this.fromTicket.set(null);
   }
 
   private async loadLibraries(): Promise<void> {
@@ -673,13 +1091,22 @@ export class SocietyPanelComponent {
     }
     this.hire.emit({
       mission,
+      title: this.missionTitle().trim(),
+      branch: this.branchMode() === 'existing' ? this.chosenBranch() : '',
+      attachments: this.files().filter((f) => f.state === 'ok' && f.id).map((f) => f.id!),
       projectIds: [...this.chosenProjects()],
       agents: [...this.chosen()],
       skills: [...this.chosenSkills()],
     });
     this.missionText.set('');
+    this.missionTitle.set('');
+    // Taken by the mission: only the thumbnails are let go here.
+    this.clearFiles(false);
+    this.resetBranch();
     this.chosenProjects.set(new Set());
     this.composing.set(false);
+    this.fromTicket.set(null);
+    this.pickingTicket.set(false);
     this.say('mission lancée : le manager se prépare', 'ok');
   }
 
@@ -701,6 +1128,30 @@ export class SocietyPanelComponent {
     this.msg.set(text);
     this.msgKind.set(kind);
   }
+}
+
+/** A ticket's number in a branch name: `4757` but not `14757`; `APP-12` but not `APP-123`. */
+export function ticketRef(key: string): RegExp {
+  const ref = key.replace(/^#/, '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  // A bare number may follow letters (`AB4757`); a key may not (`XAPP-12`).
+  const before = /^\d+$/.test(ref) ? '[^0-9]' : '[^0-9a-z]';
+  return new RegExp(`(^|${before})${ref}($|[^0-9])`, 'i');
+}
+
+/** The daemon's caps, checked here first so a refusal is instant. */
+const MAX_FILES = 20;
+const MAX_FILE_BYTES = 25 * 1024 * 1024;
+
+interface AttachedFile {
+  key: string;
+  /** The daemon's staging id, once uploaded. */
+  id?: string;
+  name: string;
+  size: number;
+  state: 'uploading' | 'ok' | 'err';
+  error?: string;
+  /** A local thumbnail, for images. */
+  preview?: string;
 }
 
 export const STATE_LABEL: Record<string, string> = {

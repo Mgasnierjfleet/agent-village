@@ -22,6 +22,9 @@ import type { AddSocietyReply, AgentListReply, PickFolderReply, Manager, Preview
 import { SkillsViewComponent } from './skills-view';
 import { SocietyComponent } from './society';
 import { TerminalComponent } from './terminal';
+import { TicketsViewComponent } from './tickets-view';
+import { TicketsPanelComponent } from './tickets-panel';
+import { TicketsService } from './tickets.service';
 import { SocietyPanelComponent } from './society-panel';
 import { VillageCanvasComponent } from './village-canvas';
 import { VillageService } from './village.service';
@@ -37,6 +40,8 @@ type NoticeKind = 'ok' | 'err' | 'busy' | '';
     SocietyComponent,
     SocietyPanelComponent,
     TerminalComponent,
+    TicketsViewComponent,
+    TicketsPanelComponent,
     VillageCanvasComponent,
     IconComponent,
     LogoComponent,
@@ -112,6 +117,9 @@ type NoticeKind = 'ok' | 'err' | 'busy' | '';
           <app-icon class="sb-icon" name="list" /><span class="sb-label">Liste</span>
           @if (memberCount()) { <span class="sb-count">{{ memberCount() }}</span> }
         </button>
+        <button type="button" [class.on]="view() === 'tickets'" (click)="view.set('tickets')">
+          <app-icon class="sb-icon" name="ticket" /><span class="sb-label">Tickets</span>
+        </button>
         <span class="sb-section">Bibliothèque</span>
         <button type="button" [class.on]="view() === 'agents'" (click)="view.set('agents')">
           <app-icon class="sb-icon" name="agents" /><span class="sb-label">Sous-agents</span>
@@ -121,7 +129,7 @@ type NoticeKind = 'ok' | 'err' | 'busy' | '';
         </button>
         <div class="sb-foot">
           @for (s of societies(); track s.id) {
-            <button type="button" class="sb-soc" [class.on]="view() === 'village' && selected() === s.id" (click)="view.set('village'); selected.set(s.id)">
+            <button type="button" class="sb-soc" [class.on]="view() === 'village' && selected() === s.id" (click)="view.set('village'); ticketsFor.set(null); selected.set(s.id)">
               <i class="sb-soc-mark"></i><span class="sb-label">{{ s.name }}</span>
               <span class="sb-count">{{ s.projects.length }}</span>
             </button>
@@ -131,6 +139,8 @@ type NoticeKind = 'ok' | 'err' | 'busy' | '';
 
       @if (view() === 'agents') {
         <app-agents-view />
+      } @else if (view() === 'tickets') {
+        <app-tickets-view [societies]="societies()" />
       } @else if (view() === 'skills') {
         <app-skills-view />
       } @else if (view() === 'village' && !broken()) {
@@ -139,11 +149,14 @@ type NoticeKind = 'ok' | 'err' | 'busy' | '';
           [societies]="societies()"
           [previews]="previews()"
           (managerClick)="onManagerClick($event)"
-          (societyClick)="selected.set($event.id)"
+          (societyClick)="ticketsFor.set(null); selected.set($event.id)"
           (screenClick)="onScreenClick($event)"
           (screenStop)="onScreenStop($event)"
+          (ticketsClick)="ticketsFor.set($event.id); selected.set(null)"
         />
-        @if (selectedSociety(); as s) {
+        @if (ticketsSociety(); as s) {
+          <app-tickets-panel [society]="s" (close)="ticketsFor.set(null)" (openTickets)="ticketsFor.set(null); view.set('tickets')" />
+        } @else if (selectedSociety(); as s) {
           <app-society-panel
             [society]="s"
             [societies]="societies()"
@@ -151,6 +164,7 @@ type NoticeKind = 'ok' | 'err' | 'busy' | '';
             (remove)="removeSociety(s)"
             (hire)="hireManager(s, $event)"
             (memberClick)="onManagerClick($event)"
+            (openTickets)="view.set('tickets')"
           />
         }
       } @else {
@@ -215,7 +229,7 @@ export class App {
   protected readonly notify = inject(NotifyService);
   private readonly terminal = viewChild.required(TerminalComponent);
 
-  readonly view = signal<'village' | 'list' | 'agents' | 'skills'>('village');
+  readonly view = signal<'village' | 'list' | 'tickets' | 'agents' | 'skills'>('village');
 
   /** Template names offered when hiring; loaded once, refreshed on view. */
   readonly agentNames = signal<string[]>([]);
@@ -231,6 +245,10 @@ export class App {
 
   /** Kept as an id, not an object: the world is replaced every tick. */
   readonly selected = signal<string | null>(null);
+  /** The society whose ticket board was clicked on the map: its tickets panel is open. */
+  readonly ticketsFor = signal<string | null>(null);
+  readonly ticketsSociety = computed(() => this.societies().find((s) => s.id === this.ticketsFor()) ?? null);
+  private readonly ticketsSvc = inject(TicketsService);
   readonly selectedSociety = computed(
     () => this.societies().find((s) => s.id === this.selected()) ?? null,
   );
@@ -276,6 +294,15 @@ export class App {
   });
 
   constructor() {
+    // A mission started from a ticket, wherever: show its society, whose
+    // panel opens the mission form on that ticket.
+    effect(() => {
+      const p = this.ticketsSvc.pending();
+      if (!p) return;
+      this.view.set('village');
+      this.ticketsFor.set(null);
+      this.selected.set(p.societyId);
+    });
     this.village.alert$.pipe(takeUntilDestroyed()).subscribe((a) => this.notify.notify(a));
 
     // What piled up while no page was open: one summary, not a burst of stale
@@ -401,13 +428,16 @@ export class App {
 
   async hireManager(
     s: Society,
-    req: { mission: string; projectIds: string[]; agents: string[]; skills?: string[] },
+    req: { mission: string; title?: string; branch?: string; attachments?: string[]; projectIds: string[]; agents: string[]; skills?: string[] },
   ): Promise<void> {
     const r = await this.village.send({
       type: 'manager:hire',
       societyId: s.id,
       projectIds: req.projectIds,
       mission: req.mission,
+      title: req.title,
+      branch: req.branch,
+      attachments: req.attachments,
       agents: req.agents,
       /*
        * An absent list is not an empty one. The map panel always sends a set,

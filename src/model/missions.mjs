@@ -25,6 +25,11 @@ import { git } from '../git/repo.mjs';
 import { missionsRoot, gcRoot } from '../git/roots.mjs';
 import {
 	branchNameFor,
+	checkoutWorktree,
+	findBranch,
+	isValidBranchName,
+	listBranches,
+	switchWorktree,
 	createWorktree,
 	moveWorktree,
 	removeWorktree,
@@ -39,6 +44,7 @@ import { newSessionId, buildArgs, resolveClaudeBin, sanitizedEnv } from '../clau
 import { runInstall } from './hiring.mjs';
 import { installInto } from './agents.mjs';
 import { installInto as installSkills } from './skills.mjs';
+import { ATTACHMENTS_FOLDER, ATTACHMENTS_PER_MISSION, attachmentsBlock } from './attachments.mjs';
 
 const newId = () => crypto.randomBytes(6).toString('hex');
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -79,11 +85,40 @@ const clip = (s, n) => {
 	return t.length > n ? `${t.slice(0, n - 1)}…` : t;
 };
 
+/** What a mission is called: its title, or the start of its brief for older ones. */
+export function missionName(mission) {
+	const title = String(mission?.title ?? '').trim();
+	return title || clip(String(mission?.text ?? '').split('\n')[0], 80) || 'mission';
+}
+
+/** Longest title kept: it names a team on the map and a branch, not a brief. */
+export const TITLE_MAX = 120;
+
+/** The files given with the mission, for everyone in it: devs read this guide too. */
+function attachmentsSection(mission) {
+	let names = [];
+	try {
+		names = fs.readdirSync(path.join(mission.dir, ATTACHMENTS_FOLDER)).sort();
+	} catch {
+		return [];
+	}
+	if (!names.length) return [];
+	return [
+		'## Pièces jointes',
+		'',
+		'Fournies avec la mission, à consulter (images comprises) :',
+		'',
+		...names.map((n) => `- ${path.join(mission.dir, ATTACHMENTS_FOLDER, n)}`),
+		'',
+	];
+}
+
 /** The mission's CLAUDE.md: facts only, read by the manager and every dev. */
 export function missionGuide({ mission, society, projects }) {
 	const lines = [
-		`# Mission : ${mission.text}`,
+		`# Mission : ${missionName(mission)}`,
 		'',
+		...(String(mission.title ?? '').trim() ? ['## Consigne', '', mission.text, ''] : []),
 		`Société : ${society?.name ?? '?'} · branche \`${mission.branch}\` (la même dans chaque projet).`,
 		'',
 		'## Projets de la mission',
@@ -100,6 +135,7 @@ export function missionGuide({ mission, society, projects }) {
 		'- Le daemon prévient le manager quand un dev a fini ou est bloqué : `[dev <dossier>] …`.',
 		'- Rien n’est poussé sur le remote sans que l’utilisateur le demande.',
 		'',
+		...attachmentsSection(mission),
 	];
 	return lines.join('\n');
 }
@@ -125,7 +161,7 @@ export function rulesBlock({ society, projects = [] }) {
 
 export function managerPrompt({ mission, society, projects }) {
 	return [
-		`Tu es le MANAGER de la mission « ${mission.text} » dans la société « ${society?.name ?? '?'} ».`,
+		`Tu es le MANAGER de la mission « ${missionName(mission)} » dans la société « ${society?.name ?? '?'} ».`,
 		'Tu COORDONNES : tu ne modifies aucun fichier toi-même. Tu peux lire le code de tous les projets pour découper, suivre et vérifier.',
 		`Les projets sont dans des sous-dossiers de ton répertoire : ${projects.map((p) => `${p.folder}/ (${p.name})`).join(', ') || 'aucun pour l’instant'}.`,
 		`Pour faire travailler un projet, embauche son dev avec l’outil ${MCP_NAME} hire_dev (un seul dev par projet), en lui donnant une tâche précise et autonome. Parle-lui ensuite avec message_dev.`,
@@ -142,7 +178,7 @@ export function managerPrompt({ mission, society, projects }) {
 
 export function devPrompt({ mission, project, folder, society = null }) {
 	return [
-		`Tu es le DEV du projet « ${project.name} » (dossier ${folder}/) dans la mission « ${mission.text} ».`,
+		`Tu es le DEV du projet « ${project.name} » (dossier ${folder}/) dans la mission « ${missionName(mission)} ».`,
 		'Tu travailles uniquement dans ton dossier courant. Les dossiers voisins sont les autres projets de la mission : ne les modifie pas.',
 		'Un manager coordonne la mission : ses messages commencent par « [manager] ». L’utilisateur peut aussi te parler directement.',
 		'Quand tu as fini une tâche, termine ton tour par un court résumé de ce que tu as changé : il est transmis au manager.',
@@ -253,17 +289,28 @@ export function roleArgs(db, member, { port } = {}) {
  */
 export async function placeProject({ db, pool, mission, project, folder, root, log = () => {} }) {
 	const dest = path.join(mission.dir, folder);
+	// The mission may be on a branch this repository already has: then the
+	// worktree opens it, rather than starting a new one from the base.
+	const existing = await findBranch(project.repoPath, mission.branch);
+	const remote = existing && !existing.local ? existing.remote : null;
 	const warm = pool?.claim(project.id) ?? null;
 	let placed = null;
 
 	if (warm) {
 		const moved = await moveWorktree({ repoPath: project.repoPath, from: warm.worktreePath, to: dest });
 		if (moved.ok) {
-			const renamed = await git(['branch', '-m', warm.branch, mission.branch], { cwd: dest });
-			if (!renamed.ok) {
-				// The name is taken in this repository: stay on the spare's branch
-				// rather than fail — the work is what matters, not its label.
-				log(`branche ${mission.branch} indisponible dans ${project.name} : ${warm.branch} conservée`);
+			if (existing) {
+				// The spare keeps its installed dependencies and switches branch.
+				const switched = await switchWorktree({ worktreePath: dest, branch: mission.branch, remote });
+				if (switched.ok) await git(['branch', '-D', warm.branch], { cwd: dest });
+				else log(`branche ${mission.branch} impossible à ouvrir dans ${project.name} (${switched.error}) : ${warm.branch} conservée`);
+			} else {
+				const renamed = await git(['branch', '-m', warm.branch, mission.branch], { cwd: dest });
+				if (!renamed.ok) {
+					// The name is taken in this repository: stay on the spare's branch
+					// rather than fail — the work is what matters, not its label.
+					log(`branche ${mission.branch} indisponible dans ${project.name} : ${warm.branch} conservée`);
+				}
 			}
 			placed = { ok: true, worktreePath: dest, warm: true };
 		} else {
@@ -272,13 +319,15 @@ export async function placeProject({ db, pool, mission, project, folder, root, l
 	}
 
 	if (!placed) {
-		const created = await createWorktree({
-			repoPath: project.repoPath,
-			base: project.defaultBranch,
-			dest,
-			branch: mission.branch,
-			root,
-		});
+		const created = existing
+			? await checkoutWorktree({ repoPath: project.repoPath, dest, branch: mission.branch, remote })
+			: await createWorktree({
+					repoPath: project.repoPath,
+					base: project.defaultBranch,
+					dest,
+					branch: mission.branch,
+					root,
+				});
 		if (!created.ok) return { ok: false, error: `${project.name} : ${created.error}` };
 		await runInstall(dest, log);
 		placed = { ok: true, worktreePath: dest, warm: false };
@@ -347,6 +396,10 @@ export async function hireManager({
 	society,
 	projectIds,
 	mission,
+	title = '',
+	branch: chosenBranch = '',
+	attachments = [],
+	stash = null,
 	agents = [],
 	skills = [],
 	root,
@@ -355,6 +408,8 @@ export async function hireManager({
 }) {
 	const text = String(mission ?? '').trim();
 	if (!text) return { ok: false, error: 'écris une mission' };
+	const name = String(title ?? '').replace(/\s+/g, ' ').trim();
+	if (name.length > TITLE_MAX) return { ok: false, error: `titre trop long (${TITLE_MAX} caractères max)` };
 	if (!society) return { ok: false, error: 'société inconnue' };
 
 	const ids = [...new Set((projectIds ?? []).map(String))];
@@ -364,13 +419,38 @@ export async function hireManager({
 		return { ok: false, error: 'projet inconnu dans cette société' };
 	}
 
+	// An existing branch, picked by the user: valid, and free in every
+	// repository — git refuses to open a branch in two worktrees at once.
+	const wanted = String(chosenBranch ?? '').trim();
+	if (wanted) {
+		if (!(await isValidBranchName(wanted, projects[0].repoPath))) return { ok: false, error: `nom de branche invalide : ${wanted}` };
+		for (const p of projects) {
+			const r = await listBranches(p.repoPath);
+			const busy = r.ok ? r.branches.find((b) => b.name === wanted && b.inUse) : null;
+			if (busy) return { ok: false, error: `${wanted} est déjà ouverte dans ${p.name} (${busy.inUse}) : ferme ce worktree ou choisis une autre branche` };
+		}
+	}
+
+	// Attachments were uploaded before the mission existed: check them all
+	// before creating anything, so a stale one fails cleanly.
+	const staged = [...new Set((attachments ?? []).map(String))];
+	if (staged.length > ATTACHMENTS_PER_MISSION) return { ok: false, error: `${ATTACHMENTS_PER_MISSION} pièces jointes au plus` };
+	if (staged.length && (!stash || staged.some((id) => !stash.has(id)))) {
+		return { ok: false, error: 'pièce jointe introuvable : renvoie-la' };
+	}
+
 	const missionId = newId();
 	const dir = missionDirFor(missionId, root);
 	if (fs.existsSync(dir)) return { ok: false, error: `dossier de mission déjà présent : ${dir}` };
 	fs.mkdirSync(dir, { recursive: true });
 
-	const branch = branchNameFor(text);
-	db.addMission({ id: missionId, societyId: society.id, text, branch, dir });
+	// The files go into the mission, and the brief says where they are.
+	const files = staged.length ? stash.take(staged, dir) : [];
+	const brief = [text, attachmentsBlock(files)].filter(Boolean).join('\n\n');
+
+	// A title makes a far better branch name than the first words of a long brief.
+	const branch = wanted || branchNameFor(name || text);
+	db.addMission({ id: missionId, societyId: society.id, title: name, text: brief, branch, dir });
 	const m = db.mission(missionId);
 
 	const managerId = newId();
@@ -380,7 +460,7 @@ export async function hireManager({
 		missionId,
 		role: 'manager',
 		projectId: null,
-		mission: text,
+		mission: brief,
 		sessionId,
 		worktreePath: dir,
 		branch,
@@ -412,8 +492,8 @@ export async function hireManager({
 			db,
 			ptys,
 			member: db.manager(managerId),
-			prompt: text,
-			label: text.slice(0, 40),
+			prompt: name ? `${name}\n\n${brief}` : brief,
+			label: (name || text).slice(0, 40),
 			port,
 			log,
 		});
@@ -422,7 +502,7 @@ export async function hireManager({
 		db.updateManager(managerId, { state: 'crashed' });
 	});
 
-	return { ok: true, missionId, managerId, sessionId, branch, dir, preparing: true };
+	return { ok: true, missionId, managerId, sessionId, branch, dir, attachments: files.map((f) => f.name), preparing: true };
 }
 
 /** Find a project of the mission's society by id, folder or name. */

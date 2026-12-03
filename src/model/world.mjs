@@ -102,6 +102,7 @@ export function buildWorld({
 
 			const missions = db.missionsOf(s.id).map((m) => ({
 				id: m.id,
+				title: m.title ?? '',
 				text: m.text,
 				branch: m.branch,
 				dir: m.dir,

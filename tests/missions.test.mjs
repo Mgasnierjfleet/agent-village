@@ -25,8 +25,12 @@ import {
 	resolveProject,
 	pasteInto,
 	MCP_CONFIG_FILE,
+	missionName,
+	managerPrompt,
 } from '../src/model/missions.mjs';
 import { buildArgs } from '../src/claude/session.mjs';
+import { createAttachments } from '../src/model/attachments.mjs';
+import { listBranches } from '../src/git/worktree.mjs';
 
 const scratch = () => fs.mkdtempSync(path.join(os.tmpdir(), 'av-mis-'));
 
@@ -355,4 +359,147 @@ test('a message is pasted as one block, then submitted', async () => {
 	assert.equal(ptys.written[0].d, '\x1b[200~ligne 1\nligne 2\x1b[201~');
 	assert.equal(ptys.written[1].d, '\r');
 	assert.equal(pasteInto(ptys, 'nobody', 'x'), false, 'no session, no paste');
+});
+
+// ------------------------------------------------------------------- titles
+
+test('a mission can have a title: it names the branch, the team and the brief stays whole', async () => {
+	const c = await makeCompany();
+	const ptys = fakePtys();
+	const brief = '#4757 — La page d’historique\n\nTicket : https://exemple/4757\n\nUne très longue description du problème…';
+	const r = await hireManager({
+		db: c.db, pool: null, ptys, society: c.society, projectIds: [c.front.id], mission: brief, title: 'Historique mal nommé', root: c.root, port: 7787,
+	});
+	assert.equal(r.ok, true, r.error);
+	assert.match(r.branch, /historique-mal-nomme/);
+	const m = c.db.mission(r.missionId);
+	assert.equal(m.title, 'Historique mal nommé');
+	assert.equal(m.text, brief);
+	assert.equal(missionName(m), 'Historique mal nommé');
+	assert.ok(await until(() => ptys.spawned.length === 1), 'the manager never started');
+	// The manager is told the title, and gets the whole brief as its first message.
+	assert.match(managerPrompt({ mission: m, society: c.society, projects: [] }), /mission « Historique mal nommé »/);
+	assert.match(JSON.stringify(ptys.spawned[0]), /Historique mal nommé/);
+	const guide = fs.readFileSync(path.join(r.dir, 'CLAUDE.md'), 'utf8');
+	assert.match(guide, /# Mission : Historique mal nommé/);
+	assert.match(guide, /## Consigne/);
+
+	c.db.setMissionTitle(r.missionId, 'Renommée');
+	assert.equal(c.db.mission(r.missionId).title, 'Renommée');
+});
+
+test('without a title, a mission is named by the first line of its brief', () => {
+	assert.equal(missionName({ title: '', text: 'Corriger le login\n\nDétails…' }), 'Corriger le login');
+	assert.equal(missionName({ text: 'x'.repeat(200) }).length, 80);
+});
+
+test('a title too long is refused', async () => {
+	const c = await makeCompany();
+	const r = await hireManager({ db: c.db, ptys: fakePtys(), society: c.society, projectIds: [c.front.id], mission: 'x', title: 'y'.repeat(200), root: c.root });
+	assert.equal(r.ok, false);
+	assert.match(r.error, /titre trop long/);
+});
+
+test('les pièces jointes vont dans la mission, et la consigne dit où', async () => {
+	const c = await makeCompany();
+	const ptys = fakePtys();
+	const stash = createAttachments({ dir: fs.mkdtempSync(path.join(os.tmpdir(), 'av-att-')) });
+	const shot = stash.stage('écran.png', Buffer.from('png'));
+	const r = await hireManager({
+		db: c.db, pool: null, ptys, society: c.society, projectIds: [c.front.id], mission: 'Corriger l’écran', title: 'Écran', attachments: [shot.id], stash, root: c.root, port: 7787,
+	});
+	assert.equal(r.ok, true, r.error);
+	assert.deepEqual(r.attachments, ['écran.png']);
+	const file = path.join(r.dir, 'pieces-jointes', 'écran.png');
+	assert.ok(fs.existsSync(file));
+	assert.ok(c.db.mission(r.missionId).text.includes(file), 'the brief points at the file');
+	assert.ok(await until(() => ptys.spawned.length === 1));
+	assert.ok(await until(() => fs.existsSync(path.join(r.dir, 'CLAUDE.md'))));
+	assert.match(fs.readFileSync(path.join(r.dir, 'CLAUDE.md'), 'utf8'), /## Pièces jointes[\s\S]*écran\.png/);
+
+	// A file that is no longer staged fails before anything is created.
+	const before = c.db.missions().length;
+	const gone = await hireManager({ db: c.db, ptys, society: c.society, projectIds: [c.front.id], mission: 'x', attachments: ['0123456789abcdef'], stash, root: c.root });
+	assert.equal(gone.ok, false);
+	assert.equal(c.db.missions().length, before);
+});
+
+// -------------------------------------------------------- existing branches
+
+/** A commit on a new branch of `repo`, then back on main. */
+async function branchWithCommit(repo, branch, file) {
+	await git(['switch', '-c', branch], { cwd: repo });
+	fs.writeFileSync(path.join(repo, file), 'travail en cours\n');
+	await git(['add', file], { cwd: repo });
+	await git(['-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-m', `wip ${file}`], { cwd: repo });
+	await git(['switch', 'main'], { cwd: repo });
+}
+
+test('une mission reprend une branche existante, et la crée là où elle manque', async () => {
+	const c = await makeCompany();
+	await branchWithCommit(c.front.repoPath, 'feature/4757-historique', 'historique.ts');
+	const ptys = fakePtys();
+	const r = await hireManager({
+		db: c.db, pool: null, ptys, society: c.society, projectIds: [c.front.id, c.back.id], mission: 'x', branch: 'feature/4757-historique', root: c.root, port: 7787,
+	});
+	assert.equal(r.ok, true, r.error);
+	assert.equal(r.branch, 'feature/4757-historique');
+	assert.ok(await until(() => c.db.missionProjects(r.missionId).length === 2), 'projects never placed');
+	const [front, back] = ['client-fe', 'api'].map((f) => path.join(r.dir, f));
+	// The front worktree has the work already on that branch.
+	assert.ok(fs.existsSync(path.join(front, 'historique.ts')));
+	assert.equal((await git(['rev-parse', '--abbrev-ref', 'HEAD'], { cwd: front })).stdout, 'feature/4757-historique');
+	// The back had no such branch: same name, from its base.
+	assert.equal((await git(['rev-parse', '--abbrev-ref', 'HEAD'], { cwd: back })).stdout, 'feature/4757-historique');
+});
+
+test('une branche qui n’existe que sur le remote est suivie en local', async () => {
+	const c = await makeCompany();
+	// A real remote, with a branch a colleague pushed and nobody has locally.
+	const bare = scratch();
+	await git(['init', '-q', '--bare', bare], { cwd: bare });
+	await git(['remote', 'add', 'origin', bare], { cwd: c.front.repoPath });
+	await branchWithCommit(c.front.repoPath, 'tmp', 'distant.ts');
+	await git(['push', '-q', 'origin', 'tmp:feature/distante'], { cwd: c.front.repoPath });
+	await git(['branch', '-D', 'tmp'], { cwd: c.front.repoPath });
+	await git(['fetch', '-q', 'origin'], { cwd: c.front.repoPath });
+
+	const listed = await listBranches(c.front.repoPath);
+	const b = listed.branches.find((x) => x.name === 'feature/distante');
+	assert.deepEqual([b.local, b.remote], [false, 'origin']);
+
+	const r = await hireManager({ db: c.db, ptys: fakePtys(), society: c.society, projectIds: [c.front.id], mission: 'x', branch: 'feature/distante', root: c.root });
+	assert.equal(r.ok, true, r.error);
+	assert.ok(await until(() => c.db.missionProjects(r.missionId).length === 1));
+	const wt = path.join(r.dir, 'client-fe');
+	assert.ok(fs.existsSync(path.join(wt, 'distant.ts')));
+	assert.equal((await git(['rev-parse', '--abbrev-ref', '@{upstream}'], { cwd: wt })).stdout, 'origin/feature/distante');
+});
+
+test('un worktree préparé d’avance bascule sur la branche existante, sans garder sa branche jetable', async () => {
+	const c = await makeCompany();
+	await branchWithCommit(c.front.repoPath, 'feature/chaude', 'chaud.ts');
+	const spare = path.join(scratch(), 'spare');
+	await git(['worktree', 'add', '-b', 'village/spare-1', spare, 'main'], { cwd: c.front.repoPath });
+	const pool = { claim: () => ({ worktreePath: spare, branch: 'village/spare-1' }), replenish: () => {} };
+	const r = await hireManager({ db: c.db, pool, ptys: fakePtys(), society: c.society, projectIds: [c.front.id], mission: 'x', branch: 'feature/chaude', root: c.root });
+	assert.equal(r.ok, true, r.error);
+	assert.ok(await until(() => c.db.missionProjects(r.missionId).length === 1));
+	const wt = path.join(r.dir, 'client-fe');
+	assert.ok(fs.existsSync(path.join(wt, 'chaud.ts')));
+	assert.equal((await git(['branch', '--list', 'village/spare-1'], { cwd: c.front.repoPath })).stdout, '');
+});
+
+test('refuse une branche déjà ouverte ailleurs, ou un nom invalide, avant de rien créer', async () => {
+	const c = await makeCompany();
+	await branchWithCommit(c.front.repoPath, 'feature/ouverte', 'o.ts');
+	await git(['worktree', 'add', path.join(scratch(), 'ailleurs'), 'feature/ouverte'], { cwd: c.front.repoPath });
+	const before = c.db.missions().length;
+	const busy = await hireManager({ db: c.db, ptys: fakePtys(), society: c.society, projectIds: [c.front.id], mission: 'x', branch: 'feature/ouverte', root: c.root });
+	assert.equal(busy.ok, false);
+	assert.match(busy.error, /déjà ouverte/);
+	const bad = await hireManager({ db: c.db, ptys: fakePtys(), society: c.society, projectIds: [c.front.id], mission: 'x', branch: 'a..b', root: c.root });
+	assert.equal(bad.ok, false);
+	assert.match(bad.error, /invalide/);
+	assert.equal(c.db.missions().length, before);
 });

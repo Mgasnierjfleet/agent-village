@@ -43,16 +43,17 @@ import {
   type DeskSpot,
   type District,
   type MapLayout,
-  type Office,
   type ScreenSpot,
   agentAt,
+  boardAt,
   districtAt,
   hash,
   layout,
-  officeAt,
   screenAt,
   teamOf,
 } from './pixel/layout';
+import { TicketsService } from './tickets.service';
+import type { TicketStage } from './protocol';
 import { HAIR, SCREEN_TINT, SEATED_W, TILE, type SpriteSet, buildSprites } from './pixel/sprites';
 import { GLASS, OUTSIDE, paintScenery, sceneryKey, type SceneryLayer } from './pixel/scenery';
 
@@ -62,7 +63,7 @@ import { GLASS, OUTSIDE, paintScenery, sceneryKey, type SceneryLayer } from './p
  * Flat fills read identically from that far out, and keep the wheel smooth.
  */
 const TEXTURE_SCALE = 1;
-/** A branch name per desk turns into a grey mat once the desks are this close. */
+/** Below this zoom, the port under each lit screen is only clutter. */
 const DESK_LABEL_SCALE = 1.4;
 /** One wheel notch. Multiplicative, so zooming out undoes zooming in exactly. */
 const WHEEL_STEP = 1.0015;
@@ -92,6 +93,13 @@ const WHEEL_STEP = 1.0015;
         <span>{{ h.state }}</span>
         @if (h.role === 'dev') { <span class="vm-tip-dim">dev — clic pour son terminal</span> }
         @else { <span class="vm-tip-dim">manager — son équipe est reliée</span> }
+      </div>
+    }
+
+    @if (hoveredBoard()) {
+      <div class="vm-tip" [style.left.px]="tip().x" [style.top.px]="tip().y">
+        <b>Tableau des tickets</b>
+        <span>{{ boardHint() }}</span>
       </div>
     }
 
@@ -144,6 +152,17 @@ export class VillageCanvasComponent implements AfterViewInit, OnDestroy {
   readonly societyClick = output<Society>();
   readonly screenClick = output<ScreenSpot>();
   readonly screenStop = output<ScreenSpot>();
+  /** The ticket board of a society's floor was clicked. */
+  readonly ticketsClick = output<Society>();
+
+  private readonly tickets = inject(TicketsService);
+  readonly hoveredBoard = signal<District | null>(null);
+  readonly boardHint = computed(() => {
+    const st = this.tickets.status();
+    if (!st?.connected) return 'Connecter Azure DevOps ou Jira';
+    const n = this.tickets.tickets().length;
+    return `${n} ticket${n > 1 ? 's' : ''} ouvert${n > 1 ? 's' : ''} · clic pour lancer une mission`;
+  });
 
   private readonly canvasRef = viewChild.required<ElementRef<HTMLCanvasElement>>('cv');
   private readonly host = inject(ElementRef<HTMLElement>);
@@ -184,6 +203,8 @@ export class VillageCanvasComponent implements AfterViewInit, OnDestroy {
   }
 
   ngAfterViewInit(): void {
+    // The ticket boards show the user's open tickets.
+    void this.tickets.ensure();
     this.sprites = buildSprites();
     const canvas = this.canvasRef().nativeElement;
     this.ctx = canvas.getContext('2d');
@@ -245,9 +266,12 @@ export class VillageCanvasComponent implements AfterViewInit, OnDestroy {
     // glass has to answer for the click before the society behind it does.
     const screen = screenAt(this.map(), world);
     const hit = screen ? null : agentAt(this.map(), world);
+    const board = screen || hit ? null : boardAt(this.map(), world);
     this.hoveredScreen.set(screen);
     this.hovered.set(hit);
-    if (hit || screen) this.tip.set({ x: e.offsetX + 14, y: e.offsetY + 14 });
+    this.hoveredBoard.set(board);
+    if (hit || screen || board) this.tip.set({ x: e.offsetX + 14, y: e.offsetY + 14 });
+    this.canvasRef().nativeElement.style.cursor = hit || screen || board ? 'pointer' : '';
   }
 
   /**
@@ -313,9 +337,16 @@ export class VillageCanvasComponent implements AfterViewInit, OnDestroy {
       return;
     }
 
-    // Clicking a building, the plaza or the pavement rather than someone on
-    // it: that is the society itself.
-    const societyId = officeAt(this.map(), world)?.societyId ?? districtAt(this.map(), world)?.id;
+    const board = boardAt(this.map(), world);
+    if (board) {
+      const society = this.societies().find((s) => s.id === board.id);
+      if (society) this.ticketsClick.emit(society);
+      return;
+    }
+
+    // Clicking the floor, a desk or the pavement rather than someone at it:
+    // that is the society itself.
+    const societyId = districtAt(this.map(), world)?.id;
     if (!societyId) return;
     const society = this.societies().find((s) => s.id === societyId);
     if (society) this.societyClick.emit(society);
@@ -324,6 +355,7 @@ export class VillageCanvasComponent implements AfterViewInit, OnDestroy {
   onLeave(): void {
     this.hovered.set(null);
     this.hoveredScreen.set(null);
+    this.hoveredBoard.set(null);
     this.dragFrom = null;
   }
 
@@ -417,70 +449,83 @@ export class VillageCanvasComponent implements AfterViewInit, OnDestroy {
     void view;
 
     // Monitors first, then the people sitting in front of them.
-    for (const place of [...map.offices, ...map.districts]) {
-      const byMember = new Map(place.agents.map((a) => [a.managerId, a]));
-      for (const desk of place.desks) this.monitor(ctx, desk, byMember.get(desk.key));
+    for (const island of map.islands) {
+      const byMember = new Map(island.agents.map((a) => [a.managerId, a]));
+      for (const desk of island.desks) this.monitor(ctx, desk, byMember.get(desk.key));
     }
-    for (const office of map.offices) {
-      for (const a of office.agents) this.character(ctx, sp, a);
-    }
-    for (const d of map.districts) {
-      for (const a of d.agents) this.character(ctx, sp, a);
+    for (const island of map.islands) {
+      for (const a of island.agents) this.character(ctx, sp, a);
     }
 
-    // A hovered member draws its whole mission: manager on the plaza, devs
-    // in their buildings — the team is otherwise scattered across the quarter.
+    // A hovered member rings its whole mission.
     this.team(ctx);
 
-    // After the rooms: a screen stands in front of what it belongs to.
+    // After the desks: a screen stands in front of what it belongs to.
     for (const s of map.screens) {
       this.display(ctx, sp, s);
     }
+
+    // The ticket boards' sticky notes: the user's open tickets, by column.
+    for (const d of map.districts) this.stickies(ctx, d);
 
     /*
      * All text last, and outside the world transform, so nothing drawn later
      * covers a label and every label is sharp.
      */
     const deskLabels = scale >= DESK_LABEL_SCALE;
+    const near = scale >= TEXTURE_SCALE;
     for (const d of map.districts) {
-      this.text({ x: d.plaza.x + d.plaza.w / 2, y: d.plaza.y + d.plaza.h - TILE * 0.35 }, d.name, {
-        size: scale < TEXTURE_SCALE ? 13 : 15,
+      // The society's name over its entrance.
+      this.text({ x: d.x + d.w / 2, y: d.y + d.h - TILE * 1.7 }, d.name, {
+        size: near ? 15 : 13,
         weight: '700',
         color: d.blocked ? '#f5a524' : '#f3ead8',
         plate: 'rgba(20,24,32,0.55)',
       });
-      if (!deskLabels) continue;
-      for (const desk of d.desks) {
-        this.text({ x: desk.x + 24, y: desk.y - 15 }, shortBranch(desk.branch), {
-          size: 11,
-          weight: '500',
-          color: '#ffe2a8',
-          plate: 'rgba(10,14,22,0.72)',
+      // The ticket board's name, with how many tickets are waiting.
+      const n = this.tickets.tickets().length;
+      this.text({ x: d.board.x + d.board.w / 2, y: d.board.y + TILE + 14 }, n ? `Tickets · ${n}` : 'Tickets', {
+        size: near ? 12 : 11,
+        weight: '700',
+        color: '#10141c',
+        plate: this.hoveredBoard()?.id === d.id ? '#ffffff' : '#e8e2d4',
+      });
+      // The projects on the back wall: the legend for the desk colours.
+      for (const o of d.projects) {
+        this.text({ x: o.x + o.w / 2, y: o.y + TILE + 14 }, clip(o.name, 16), {
+          size: near ? 12 : 11,
+          weight: '700',
+          color: '#10141c',
+          plate: o.color,
         });
       }
     }
-    for (const office of map.offices) {
-      // The team's name, readable from any zoom.
-      this.text(
-        // On the team's storage unit, at the top of its area.
-        { x: office.x + office.w / 2, y: office.y + 12 },
-        office.name,
-        {
-          size: scale < TEXTURE_SCALE ? 11 : 13,
-          weight: '700',
-          color: office.blocked ? '#f5a524' : '#f3ead8',
-          plate: 'rgba(20,24,32,0.78)',
-        },
-      );
-      /*
-       * A branch per desk is worth reading until the desks are closer together
-       * than the labels are wide — past that it is a grey mat over the village,
-       * and the office name is the only thing you can still act on.
-       */
-      if (!deskLabels) continue;
-      for (const desk of office.desks) {
-        this.text({ x: desk.x + 24, y: desk.y - 15 }, shortBranch(desk.branch), {
+    for (const island of map.islands) {
+      // The mission, above its table, readable from any zoom.
+      this.text({ x: island.x + island.w / 2, y: island.y + 9 }, clip(island.name, 44), {
+        size: near ? 13 : 11,
+        weight: '700',
+        color: island.blocked ? '#f5a524' : '#f3ead8',
+        plate: 'rgba(20,24,32,0.78)',
+      });
+      if (!near) continue;
+      for (const desk of island.desks) {
+        // Under the chair: the project this seat works on, in its colour.
+        this.text({ x: desk.x + 24, y: desk.y + 52 }, desk.projectName ? clip(desk.projectName, 14) : 'manager', {
           size: 11,
+          weight: '700',
+          color: desk.color ? '#10141c' : '#f3ead8',
+          plate: desk.color ?? 'rgba(52,64,90,0.92)',
+        });
+      }
+      // The mission's branch, once: every desk of an island works on it.
+      const branch = island.desks.find((k) => k.role === 'dev')?.branch ?? island.desks[0]?.branch;
+      const lastRow = Math.max(...island.desks.map((k) => k.y)) + 52;
+      const by = island.y + island.h - 9;
+      // Only where it clears the project tags above it, on screen.
+      if (branch && (by - lastRow) * scale >= 17) {
+        this.text({ x: island.x + island.w / 2, y: by }, shortBranch(branch), {
+          size: 10,
           weight: '500',
           color: '#cfe0ff',
           plate: 'rgba(10,14,22,0.72)',
@@ -553,6 +598,29 @@ export class VillageCanvasComponent implements AfterViewInit, OnDestroy {
    * see which screens are alight. It breathes, slowly, because a still green
    * rectangle reads as decoration.
    */
+  /**
+   * Sticky notes on a ticket board, one per open ticket in its column — the
+   * same three columns as the Tickets view. Not connected: a blank board.
+   */
+  private stickies(ctx: CanvasRenderingContext2D, d: District): void {
+    const list = this.tickets.tickets();
+    if (!list.length) return;
+    const colours: Record<TicketStage, string> = { todo: '#f6d55c', doing: '#7fb4ff', review: '#c4b0ff', done: '#9be0b8' };
+    const order: TicketStage[] = ['todo', 'doing', 'review'];
+    const colW = d.board.w / 3;
+    order.forEach((stage, c) => {
+      const n = Math.min(6, list.filter((t) => t.stage === stage).length);
+      for (let i = 0; i < n; i++) {
+        const x = Math.round(d.board.x + c * colW + 3 + (i % 2) * 7);
+        const y = Math.round(d.board.y + 3 + Math.floor(i / 2) * 4);
+        ctx.fillStyle = 'rgba(0,0,0,0.18)';
+        ctx.fillRect(x + 1, y + 1, 5, 3);
+        ctx.fillStyle = colours[stage];
+        ctx.fillRect(x, y, 5, 3);
+      }
+    });
+  }
+
   private display(ctx: CanvasRenderingContext2D, sp: SpriteSet, s: ScreenSpot): void {
     const p = this.previews()[s.key];
     const state = p?.state ?? 'off';
@@ -688,7 +756,12 @@ export class VillageCanvasComponent implements AfterViewInit, OnDestroy {
 }
 
 /** `village/ajouter-le-login-abc123` reads better as `ajouter-le-login`. */
-export function shortBranch(branch: string): string {
+export /** A label cut to fit, with an ellipsis. */
+function clip(text: string, max: number): string {
+  return text.length > max ? `${text.slice(0, max - 1)}…` : text;
+}
+
+function shortBranch(branch: string): string {
   const tail = branch.replace(/^village\//, '').replace(/-[0-9a-f]{6}$/, '');
   return tail.length > 18 ? `${tail.slice(0, 17)}…` : tail;
 }

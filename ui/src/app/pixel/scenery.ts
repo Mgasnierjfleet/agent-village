@@ -15,7 +15,7 @@
  * art: no anti-aliased arcs, no gradients.
  */
 import { TILE, type SpriteSet } from './sprites';
-import { hash, type MapLayout, type Office, type District } from './layout';
+import { hash, type MapLayout, type Island, type District } from './layout';
 
 /** How far the scenery reaches past the map, in tiles: the camera can look there. */
 export const MARGIN = 28;
@@ -79,7 +79,6 @@ const C = {
 };
 
 const FLOWERS = ['#f4f1e8', '#f6d55c', '#f29bc1', '#9fc3ff', '#f4836f'];
-const RUGS = ['#8c4a3c', '#3f6a82', '#5d7a45', '#7a5a8a', '#b08a3e', '#3f7a74'];
 const CARS = ['#c0504d', '#3f6fb5', '#e9e4da', '#2b2f36', '#d9a441', '#5d8a5a', '#8a8f98'];
 const ART = ['#f4836f', '#f6d55c', '#5b9dff', '#4ec98a', '#a78bfa', '#f29bc1', '#3fc9d4'];
 
@@ -96,8 +95,8 @@ export function sceneryKey(map: MapLayout): string {
   return JSON.stringify([
     map.width,
     map.height,
-    map.districts.map((d) => [d.id, r(d), r(d.plaza), d.blocked, d.desks.map((k) => `${k.x},${k.y}`)]),
-    map.offices.map((o) => [o.id, r(o), o.desks.map((k) => `${k.key}@${k.x},${k.y}`)]),
+    map.districts.map((d) => [d.id, r(d), r(d.front), r(d.board), d.blocked, d.projects.map((o) => [o.id, r(o), o.color])]),
+    map.islands.map((o) => [o.id, r(o), o.blocked, o.desks.map((k) => `${k.key}@${k.x},${k.y},${k.color},${k.role}`)]),
   ]);
 }
 
@@ -127,7 +126,7 @@ export function paintScenery(map: MapLayout, sp: SpriteSet): SceneryLayer {
   walks(p, map, campus);
   grounds(p, map, campus);
   for (const d of map.districts) quarter(p, sp, d);
-  for (const o of map.offices) building(p, sp, o);
+  for (const o of map.islands) island(p, o);
 
   return { canvas, x: -margin, y: -margin };
 }
@@ -408,14 +407,11 @@ function tree(p: Painter, x: number, y: number, r: number): void {
 // --------------------------------------------------------------- quarters
 
 /**
- * A society is ONE open-plan floor: brick outer walls, a run of steel-framed
- * windows along the back, the entrance in the front wall, and oak boards
- * everywhere inside. Its projects are team areas on that floor (see
- * `teamArea`), not separate buildings: in a real office the teams share the
- * room and you tell them apart by where they sit.
- *
- * The plaza of the layout is the front of the floor, where the managers sit,
- * with the coffee corner and a sofa in whatever room their desks leave.
+ * A society is ONE open-plan floor: brick outer walls, steel-framed windows
+ * along the back, the entrance in the front wall, and oak boards inside.
+ * Its projects hang on the back wall, each on a board in its colour; its
+ * missions are islands of desks on the floor (see `island`); the coffee
+ * corner and a sofa sit by the entrance.
  */
 function quarter(p: Painter, sp: SpriteSet, d: District): void {
   void sp;
@@ -437,8 +433,11 @@ function quarter(p: Painter, sp: SpriteSet, d: District): void {
   // Back wall: exposed brick, with windows all along it and art between.
   bricks(p, `${d.id}b`, x, y, w, TILE);
   const cols = Math.floor(w / TILE);
+  const onProject = (wx: number) =>
+    [...d.projects, d.board].some((o) => wx + 34 > o.x && wx - 2 < o.x + o.w);
   for (let tx = 2; tx < cols - 3; tx += 3) {
     const wx = x + tx * TILE;
+    if (onProject(wx)) continue;
     if (tx % 9 === 8) {
       art(p, `${d.id}${tx}`, wx + 8, y + 2);
       continue;
@@ -481,27 +480,59 @@ function quarter(p: Painter, sp: SpriteSet, d: District): void {
   p.rect(door.x + door.w / 2, door.y + 1, 1, door.h - 3, C.steel);
   p.rect(door.x - 4, door.y + door.h, door.w + 8, 5, '#6a3a40');
 
-  // The managers' area at the front: their desks, then whatever room is left
-  // becomes the coffee corner and a sofa.
-  const pl = d.plaza;
-  for (const k of d.desks) rug(p, k.key, k.x, k.y);
-  for (const k of d.desks) workstation(p, k.key, k.x, k.y);
-  const used = d.desks.reduce((m, k) => Math.max(m, k.x + 60), pl.x);
-  const free = pl.x + pl.w - used;
-  if (free >= 120) {
-    coffee(p, pl.x + pl.w - 70, pl.y + 6);
-    const lx = pl.x + pl.w - 110;
-    const ly = pl.y + pl.h - 52;
-    p.rect(lx - 4, ly + 10, 54, 24, '#d8cbb0');
-    p.rect(lx - 3, ly + 11, 52, 22, '#e8dcc3');
-    sofa(p, lx, ly);
-    p.rect(lx + 12, ly + 19, 20, 8, C.outline);
-    p.rect(lx + 13, ly + 19, 18, 6, '#7d5636');
-    p.rect(lx + 13, ly + 19, 18, 1, '#9a6d45');
-    p.rect(lx + 16, ly + 20, 4, 3, '#f4f1e8');
+  // The projects on the back wall: a board in each one's colour behind its
+  // screen (lit by the canvas), the legend for the colours on the desks.
+  for (const o of d.projects) {
+    const bx = o.x + 8;
+    const bw = o.w - 16;
+    p.rect(bx, y + 1, bw, TILE - 3, C.outline);
+    p.rect(bx + 1, y + 2, bw - 2, TILE - 5, '#2b303b');
+    p.rect(bx + 1, y + TILE - 5, bw - 2, 2, o.color);
+    // A low cabinet below it, in the same colour.
+    p.rect(bx + 2, y + TILE, bw - 4, 6, C.outline);
+    p.rect(bx + 3, y + TILE, bw - 6, 5, shade(o.color, 0.8));
+    p.rect(bx + 3, y + TILE, bw - 6, 1, o.color);
   }
+
+  ticketBoard(p, d.board);
+
+  // The front of the floor: the coffee corner and a sofa round a low table.
+  const fr = d.front;
+  coffee(p, fr.x + fr.w - 76, fr.y + 10);
+  const lx = fr.x + 34;
+  const ly = fr.y + 6;
+  p.rect(lx - 4, ly + 10, 54, 24, '#d8cbb0');
+  p.rect(lx - 3, ly + 11, 52, 22, '#e8dcc3');
+  sofa(p, lx, ly);
+  p.rect(lx + 12, ly + 19, 20, 8, C.outline);
+  p.rect(lx + 13, ly + 19, 18, 6, '#7d5636');
+  p.rect(lx + 13, ly + 19, 18, 1, '#9a6d45');
+  p.rect(lx + 16, ly + 20, 4, 3, '#f4f1e8');
   pottedPlant(p, x + 10, fy - 22);
   pottedPlant(p, x + w - 26, fy - 22);
+}
+
+/**
+ * The ticket board: a whiteboard in three columns on the wall, and a low
+ * cabinet under it. Its sticky notes are the user's tickets, drawn live by
+ * the canvas — here only the board itself.
+ */
+function ticketBoard(p: Painter, b: { x: number; y: number; w: number }): void {
+  const x = b.x;
+  const y = b.y;
+  const w = b.w;
+  p.rect(x, y + 1, w, TILE - 2, C.steel);
+  p.rect(x + 1, y + 2, w - 2, TILE - 4, '#f4f1e8');
+  p.rect(x + 1, y + 2, w - 2, 1, '#ffffff');
+  for (let c = 1; c < 3; c++) p.rect(x + Math.round((w * c) / 3), y + 2, 1, TILE - 4, '#cfc9bd');
+  // Marker tray.
+  p.rect(x + 4, y + TILE - 2, w - 8, 2, '#8a8f98');
+  p.px(x + 8, y + TILE - 2, '#c0504d');
+  p.px(x + 11, y + TILE - 2, '#3f6fb5');
+  // A low cabinet under it, like the projects'.
+  p.rect(x + 2, y + TILE, w - 4, 6, C.outline);
+  p.rect(x + 3, y + TILE, w - 6, 5, '#d4cfc4');
+  p.rect(x + 3, y + TILE, w - 6, 1, '#f4f1e8');
 }
 
 /** A framed print on the brick. */
@@ -529,22 +560,6 @@ function coffee(p: Painter, x: number, y: number): void {
   p.rect(x + 54, y + 2, 1, 6, '#8a8f98');
 }
 
-function rug(p: Painter, key: string, x: number, y: number): void {
-  const colour = RUGS[Math.floor(hash(`rug${key}`) * RUGS.length)];
-  const r = { x: x - 6, y: y - 2, w: 60, h: 50 };
-  p.rect(r.x, r.y, r.w, r.h, 'rgba(0,0,0,0.18)');
-  p.rect(r.x + 1, r.y + 1, r.w - 2, r.h - 2, colour);
-  const trim = 'rgba(255,245,225,0.22)';
-  p.rect(r.x + 3, r.y + 3, r.w - 6, 1, trim);
-  p.rect(r.x + 3, r.y + r.h - 4, r.w - 6, 1, trim);
-  p.rect(r.x + 3, r.y + 3, 1, r.h - 6, trim);
-  p.rect(r.x + r.w - 4, r.y + 3, 1, r.h - 6, trim);
-  for (let fy = r.y + 2; fy < r.y + r.h - 2; fy += 2) {
-    p.px(r.x - 1, fy, trim);
-    p.px(r.x + r.w, fy, trim);
-  }
-}
-
 function planter(p: Painter, x: number, y: number): void {
   p.rect(x, y + 6, 12, 7, C.outline);
   p.rect(x + 1, y + 7, 10, 5, C.pot);
@@ -557,26 +572,20 @@ function planter(p: Painter, x: number, y: number): void {
 
 
 
-// --------------------------------------------------------------- team areas
-
-const CARPETS = ['#4f6d7a', '#6d5a7a', '#5a7a5f', '#7a6a4f', '#7a4f55', '#4f7a74', '#5f647f'];
+// --------------------------------------------------------------- islands
 
 /**
- * A project's team area on the shared floor: a block of carpet tiles in the
- * team's colour, its desks on it, a plant and a shelf. No walls — the carpet
- * and the name above it are what set a team apart, as in a real open space.
+ * A mission's island: one long bench of desks on a carpet, the manager's at
+ * the head in walnut, each dev's front panel striped in its project's colour.
+ * The team reads as one table; the colours say who works on what.
  */
-function building(p: Painter, sp: SpriteSet, o: Office): void {
-  void sp;
-  const colour = CARPETS[Math.floor(hash(`team${o.id}`) * CARPETS.length)];
-  const lit = shade(colour, 1.04);
-  const dark = shade(colour, 0.82);
-  // The area stops short of the old wall line: boards show round every team.
-  const a = { x: o.x + 4, y: o.y + 4, w: o.w - 8, h: o.h - TILE - 2 };
+function island(p: Painter, o: Island): void {
+  const colour = '#5d6474';
+  const lit = shade(colour, 1.05);
+  const a = { x: o.x + 2, y: o.y + 4, w: o.w - 4, h: o.h - 6 };
   p.rect(a.x + 2, a.y + 2, a.w, a.h, 'rgba(0,0,0,0.12)');
-  p.rect(a.x, a.y, a.w, a.h, dark);
+  p.rect(a.x, a.y, a.w, a.h, shade(colour, 0.82));
   p.rect(a.x + 2, a.y + 2, a.w - 4, a.h - 4, colour);
-  // Carpet tiles, laid in a checker of slightly different pile direction.
   for (let ty = 0; ty * 16 < a.h - 4; ty++) {
     for (let tx = 0; tx * 16 < a.w - 4; tx++) {
       if ((tx + ty) % 2) continue;
@@ -585,19 +594,13 @@ function building(p: Painter, sp: SpriteSet, o: Office): void {
       p.rect(a.x + 2 + tx * 16, a.y + 2 + ty * 16, tw, th, lit);
     }
   }
-
-  // A low storage unit with plants along the top edge of the area: the one
-  // physical marker a real open space puts between teams.
-  p.rect(a.x + 6, a.y + 4, a.w - 12, 8, C.outline);
-  p.rect(a.x + 7, a.y + 5, a.w - 14, 6, '#e6e1d6');
-  p.rect(a.x + 7, a.y + 5, a.w - 14, 1, '#f6f3ec');
-  for (let px = a.x + 12; px < a.x + a.w - 14; px += 22) {
-    p.disc(px, a.y + 2, 3, C.leafDark);
-    p.disc(px - 1, a.y + 1, 2, C.leaf);
+  if (o.blocked) {
+    p.rect(a.x - 2, a.y - 2, a.w + 4, 2, C.kerbBlocked);
+    p.rect(a.x - 2, a.y + a.h, a.w + 4, 2, C.kerbBlocked);
+    p.rect(a.x - 2, a.y, 2, a.h, C.kerbBlocked);
+    p.rect(a.x + a.w, a.y, 2, a.h, C.kerbBlocked);
   }
-  pottedPlant(p, a.x + a.w - 20, a.y + a.h - 22);
-
-  for (const k of o.desks) workstation(p, k.key, k.x, k.y);
+  for (const k of o.desks) workstation(p, k.key, k.x, k.y, k.role === 'manager' && !k.color, k.color);
 }
 
 /** Scale a hex colour's brightness. */
@@ -663,11 +666,12 @@ export const GLASS = { dx: 16, dy: -6, w: 16, h: 9 };
  * there, the keyboard in front of it, and the clutter of a real desk. The
  * glass is left dark here: the canvas lights it with what the agent is doing.
  */
-function workstation(p: Painter, key: string, x: number, y: number): void {
+function workstation(p: Painter, key: string, x: number, y: number, lead = false, tag: string | null = null): void {
   // White desks on black legs: the agency look, and it lifts off the oak floor.
-  const top = '#e6e1d6';
-  const topLit = '#f6f3ec';
-  const front = '#c4bdaf';
+  // The one who runs the mission gets walnut.
+  const top = lead ? '#7a5236' : '#e6e1d6';
+  const topLit = lead ? '#946543' : '#f6f3ec';
+  const front = lead ? '#5e3e29' : '#c4bdaf';
   // Shadow, then the desk top and its front panel.
   p.rect(x + 2, y + 22, 46, 3, C.shadow);
   p.rect(x, y + 4, 48, 13, C.outline);
@@ -675,7 +679,9 @@ function workstation(p: Painter, key: string, x: number, y: number): void {
   p.rect(x + 1, y + 5, 46, 1, topLit);
   p.rect(x, y + 16, 48, 7, C.outline);
   p.rect(x + 1, y + 16, 46, 6, front);
-  p.rect(x + 1, y + 16, 46, 1, '#d6d0c4');
+  p.rect(x + 1, y + 16, 46, 1, lead ? '#6e4a31' : '#d6d0c4');
+  // The project this desk works on, as a stripe along its front.
+  if (tag) p.rect(x + 1, y + 18, 46, 3, tag);
   p.rect(x + 2, y + 17, 2, 5, C.steel);
   p.rect(x + 44, y + 17, 2, 5, C.steel);
 

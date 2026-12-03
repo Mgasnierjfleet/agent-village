@@ -16,7 +16,7 @@ import {
   viewAt,
   zoomTo,
 } from './camera';
-import { agentAt, districtAt, hash, layout, officeAt, screenAt, teamOf } from './layout';
+import { MANAGER_COLOR, PROJECT_COLORS, agentAt, boardAt, districtAt, hash, islandAt, layout, screenAt, teamOf } from './layout';
 import { TILE } from './sprites';
 import type { Manager, Project, Society, Subagent } from '../protocol';
 
@@ -196,110 +196,149 @@ describe('la disposition du village', () => {
     expect(hash('abc')).toBeLessThanOrEqual(1);
   });
 
-  it('un quartier par société, un bâtiment par projet', () => {
+  it('un plateau par société, chaque projet au mur du fond', () => {
     const map = layout([
       society('uhike', [project('front'), project('back')]),
       society('perso', [project('blog')]),
     ]);
     expect(map.districts.map((d) => d.id)).toEqual(['uhike', 'perso']);
-    expect(map.offices.map((o) => o.id)).toEqual(['front', 'back', 'blog']);
-    expect(map.offices.map((o) => o.societyId)).toEqual(['uhike', 'uhike', 'perso']);
+    expect(map.projects.map((o) => o.id)).toEqual(['front', 'back', 'blog']);
+    expect(map.projects.map((o) => o.societyId)).toEqual(['uhike', 'uhike', 'perso']);
+    const d = map.districts[0];
+    for (const o of d.projects) expect(o.y).toBe(d.y);
   });
 
-  it('chaque dev travaille dans le bâtiment de son projet', () => {
+  it('un îlot par mission : le manager en tête, puis ses devs', () => {
+    const map = layout([
+      society('s', [project('front'), project('back')], [
+        dev('d2', 'back'),
+        coordinator('m1'),
+        dev('d1', 'front'),
+        coordinator('m2', 'other'),
+        dev('d3', 'front', 'other'),
+      ]),
+    ]);
+    expect(map.islands.map((o) => o.id)).toEqual(['mi', 'other']);
+    expect(map.islands[0].agents.map((a) => a.managerId)).toEqual(['m1', 'd1', 'd2']);
+    expect(map.islands[1].agents.map((a) => a.managerId)).toEqual(['m2', 'd3']);
+  });
+
+  it('nomme l’îlot par le texte de la mission', () => {
+    const s = society('s', [project('front')], [coordinator('m1'), dev('d1', 'front')]);
+    s.missions = [{ id: 'mi', text: 'Refaire le paiement', branch: 'b', dir: 'd', legacy: false, projects: [] }];
+    expect(layout([s]).islands[0].name).toBe('Refaire le paiement');
+  });
+
+  it('préfère le titre de la mission à sa consigne', () => {
+    const s = society('s', [project('front')], [coordinator('m1'), dev('d1', 'front')]);
+    s.missions = [{ id: 'mi', title: 'Paiement', text: '#12 — Refaire le paiement\n\nLongue description…', branch: 'b', dir: 'd', legacy: false, projects: [] }];
+    expect(layout([s]).islands[0].name).toBe('Paiement');
+    s.missions[0].title = '';
+    expect(layout([s]).islands[0].name).toBe('#12 — Refaire le paiement');
+  });
+
+  it('le projet de chaque dev se voit sur son poste, dans la couleur du projet', () => {
     const map = layout([
       society('s', [project('front'), project('back')], [coordinator('m1'), dev('d1', 'front'), dev('d2', 'back')]),
     ]);
-    const front = map.offices.find((o) => o.id === 'front')!;
-    const back = map.offices.find((o) => o.id === 'back')!;
-    expect(front.agents.filter((a) => a.big).map((a) => a.managerId)).toEqual(['d1']);
-    expect(back.agents.filter((a) => a.big).map((a) => a.managerId)).toEqual(['d2']);
-  });
-
-  it('le manager qui coordonne est sur la place, pas dans un bâtiment', () => {
-    const map = layout([society('s', [project('front')], [coordinator('m1'), dev('d1', 'front')])]);
-    const d = map.districts[0];
-    const m = d.agents.find((a) => a.managerId === 'm1')!;
-    expect(m.role).toBe('manager');
-    expect(map.offices.some((o) => o.agents.some((a) => a.managerId === 'm1'))).toBe(false);
-    expect(m.y).toBeGreaterThanOrEqual(d.plaza.y);
-    expect(m.y).toBeLessThan(d.plaza.y + d.plaza.h);
+    const [m, d1, d2] = map.islands[0].desks;
+    expect(m.projectName).toBeNull();
+    expect(m.color).toBeNull();
+    expect([d1.projectName, d1.color]).toEqual(['front', PROJECT_COLORS[0]]);
+    expect([d2.projectName, d2.color]).toEqual(['back', PROJECT_COLORS[1]]);
+    expect(map.projects.map((o) => o.color)).toEqual([PROJECT_COLORS[0], PROJECT_COLORS[1]]);
+    const agents = map.islands[0].agents;
+    expect(agents.map((a) => a.color)).toEqual([MANAGER_COLOR, PROJECT_COLORS[0], PROJECT_COLORS[1]]);
   });
 
   /*
    * A manager migrated from the one-repository model codes in its project:
-   * it sits at a desk in that building, like a dev.
+   * its desk carries that project, like a dev's.
    */
-  it('un manager hérité, rattaché à un projet, est dans son bâtiment', () => {
+  it('un manager hérité porte la couleur de son projet', () => {
     const legacy = member('old', { role: 'manager', projectId: 'front', missionId: 'old' });
     const map = layout([society('s', [project('front')], [legacy])]);
-    expect(map.offices[0].agents.some((a) => a.managerId === 'old')).toBe(true);
-    expect(map.districts[0].agents.length).toBe(0);
+    expect(map.islands[0].desks[0].projectName).toBe('front');
+    expect(map.islands[0].agents[0].color).toBe(PROJECT_COLORS[0]);
   });
 
-  it('garde les bâtiments et la place à l’intérieur du quartier', () => {
+  it('garde les îlots et les projets à l’intérieur du plateau, et chacun à sa place', () => {
     const map = layout([
       society(
         's',
         [project('a'), project('b'), project('c'), project('d')],
-        [coordinator('m1'), coordinator('m2', 'mj'), ...['a', 'b', 'c', 'd'].map((p) => dev(`d${p}`, p, 'mi', [subagent(`s${p}`)]))],
+        [coordinator('m1'), coordinator('m2', 'mj'), coordinator('m3', 'mk'), ...['a', 'b', 'c', 'd'].map((p) => dev(`d${p}`, p, 'mi', [subagent(`s${p}`)]))],
       ),
     ]);
     const d = map.districts[0];
-    const within = (r: { x: number; y: number; w?: number; h?: number }) => {
-      expect(r.x).toBeGreaterThanOrEqual(d.x);
-      expect(r.y).toBeGreaterThanOrEqual(d.y);
-      expect(r.x + (r.w ?? 0)).toBeLessThanOrEqual(d.x + d.w);
-      expect(r.y + (r.h ?? 0)).toBeLessThanOrEqual(d.y + d.h);
+    const within = (r: { x: number; y: number; w?: number; h?: number }, o: { x: number; y: number; w: number; h: number }) => {
+      expect(r.x).toBeGreaterThanOrEqual(o.x);
+      expect(r.y).toBeGreaterThanOrEqual(o.y);
+      expect(r.x + (r.w ?? 0)).toBeLessThanOrEqual(o.x + o.w);
+      expect(r.y + (r.h ?? 0)).toBeLessThanOrEqual(o.y + o.h);
     };
-    for (const o of map.offices) within(o);
-    within(d.plaza);
-    for (const o of map.offices) {
-      for (const a of o.agents) {
-        expect(a.x).toBeGreaterThanOrEqual(o.x);
-        expect(a.y).toBeGreaterThanOrEqual(o.y);
-        expect(a.x).toBeLessThan(o.x + o.w);
-        expect(a.y).toBeLessThan(o.y + o.h);
-      }
-    }
+    for (const o of map.islands) within(o, d);
+    for (const o of map.projects) within(o, d);
+    within(d.front, d);
+    for (const o of map.islands) for (const a of o.agents) within({ x: a.x, y: a.y, w: TILE, h: TILE }, o);
   });
 
-  it('agrandit le bâtiment quand il y a plus de devs', () => {
-    const small = layout([society('s', [project('front')], [dev('d1', 'front')])]).offices[0];
-    const big = layout([
-      society('s', [project('front')], ['a', 'b', 'c', 'd'].map((n) => dev(`d${n}`, 'front', `m${n}`))),
-    ]).offices[0];
-    expect(big.h).toBeGreaterThan(small.h);
+  it('agrandit l’îlot quand l’équipe grandit, sur une deuxième rangée au-delà de cinq', () => {
+    const team = (n: number) =>
+      layout([society('s', [project('front')], [coordinator('m'), ...Array.from({ length: n }, (_, i) => dev(`d${i}`, 'front'))])])
+        .islands[0];
+    expect(team(3).w).toBeGreaterThan(team(1).w);
+    expect(team(6).h).toBeGreaterThan(team(3).h);
   });
 
-  it('ni les bâtiments ni les quartiers ne se chevauchent', () => {
+  it('ni les îlots ni les plateaux ne se chevauchent', () => {
     const map = layout(
-      ['a', 'b', 'c'].map((n) => society(n, [project(`${n}1`), project(`${n}2`), project(`${n}3`), project(`${n}4`)])),
+      ['a', 'b', 'c'].map((n) =>
+        society(
+          n,
+          [project(`${n}1`), project(`${n}2`)],
+          ['x', 'y', 'z'].flatMap((m) => [coordinator(`${n}${m}`, `${n}${m}`), dev(`${n}${m}d`, `${n}1`, `${n}${m}`)]),
+        ),
+      ),
     );
     const apart = (A: { x: number; y: number; w: number; h: number }, B: typeof A) =>
       A.x + A.w <= B.x || B.x + B.w <= A.x || A.y + A.h <= B.y || B.y + B.h <= A.y;
-    for (let i = 0; i < map.offices.length; i++)
-      for (let j = i + 1; j < map.offices.length; j++) expect(apart(map.offices[i], map.offices[j])).toBe(true);
+    expect(map.islands.length).toBe(9);
+    for (let i = 0; i < map.islands.length; i++)
+      for (let j = i + 1; j < map.islands.length; j++) expect(apart(map.islands[i], map.islands[j])).toBe(true);
     for (let i = 0; i < map.districts.length; i++)
       for (let j = i + 1; j < map.districts.length; j++) expect(apart(map.districts[i], map.districts[j])).toBe(true);
   });
 
-  it('une société sans projet reste un quartier, avec sa place', () => {
-    const map = layout([society('vide', [])]);
-    expect(map.offices.length).toBe(0);
-    expect(map.districts[0].w).toBeGreaterThan(0);
-    expect(map.districts[0].plaza.h).toBeGreaterThan(0);
+  it('le tableau des tickets est au mur du fond, sans toucher aux projets', () => {
+    for (const n of [0, 1, 4, 7]) {
+      const map = layout([society('s', Array.from({ length: n }, (_, i) => project(`p${i}`)))]);
+      const d = map.districts[0];
+      expect(d.board.y).toBe(d.y);
+      expect(d.board.x).toBeGreaterThan(d.x);
+      for (const p of d.projects) expect(d.board.x + d.board.w).toBeLessThanOrEqual(p.x);
+      expect(boardAt(map, { x: d.board.x + 4, y: d.board.y + 4 })?.id).toBe('s');
+      expect(boardAt(map, { x: d.x + d.w / 2, y: d.y + d.h - 4 })).toBeNull();
+    }
+  });
+
+  it('une société sans mission garde son plateau et ses projets', () => {
+    const map = layout([society('vide', [project('front')]), society('rien', [])]);
+    expect(map.islands.length).toBe(0);
+    expect(map.projects.map((o) => o.id)).toEqual(['front']);
+    expect(map.districts[1].w).toBeGreaterThan(0);
+    expect(map.districts[1].front.h).toBeGreaterThan(0);
   });
 
   it('ne place ni bureau ni personnage pour les sous-agents', () => {
     const map = layout([society('s', [project('front')], [dev('d1', 'front', 'mi', [subagent('s1'), subagent('s2')])])]);
-    expect(map.offices[0].agents.length).toBe(1);
-    expect(map.offices[0].agents[0].managerId).toBe('d1');
+    expect(map.islands[0].agents.length).toBe(1);
+    expect(map.islands[0].agents[0].managerId).toBe('d1');
   });
 
   it('nomme un dev par son projet', () => {
     const map = layout([society('s', [project('front')], [dev('d1', 'front')])]);
-    expect(map.offices[0].agents[0].name).toBe('dev front');
+    expect(map.islands[0].agents[0].name).toBe('dev front');
   });
 
   it('relie une équipe : le manager et ses devs, pas ceux d’une autre mission', () => {
@@ -315,11 +354,12 @@ describe('la disposition du village', () => {
     expect(teamOf(map, null)).toEqual([]);
   });
 
-  it('marque le quartier bloqué quand un de ses agents l’est', () => {
+  it('marque l’îlot et le plateau bloqués quand un de leurs agents l’est', () => {
     const d = dev('d1', 'front');
     d.blocker = { kind: 'permission', label: 'curl *', hash: 'h' };
-    const map = layout([society('s', [project('front')], [d])]);
-    expect(map.offices[0].blocked).toBe(true);
+    const map = layout([society('s', [project('front')], [d, coordinator('m2', 'other')])]);
+    expect(map.islands.find((o) => o.id === 'mi')!.blocked).toBe(true);
+    expect(map.islands.find((o) => o.id === 'other')!.blocked).toBe(false);
     expect(map.districts[0].blocked).toBe(true);
     expect(layout([society('s', [project('front')], [dev('d2', 'front')])]).districts[0].blocked).toBe(false);
   });
@@ -327,11 +367,11 @@ describe('la disposition du village', () => {
 
 describe('les écrans du village', () => {
   /*
-   * Two kinds, and the difference is the point: the one in front of a building
-   * runs the repository, the one at a desk runs THAT worktree — what this dev
-   * built, which is the thing worth comparing.
+   * Two kinds, and the difference is the point: the one on the back wall
+   * runs the repository, the one at a desk runs THAT worktree — what this
+   * dev built, which is the thing worth comparing.
    */
-  it('donne un écran à chaque projet et un à chaque dev, aucun au manager de la place', () => {
+  it('donne un écran à chaque projet et un à chaque dev, aucun au manager qui coordonne', () => {
     const map = layout([society('s', [project('front'), project('back')], [coordinator('m1'), dev('d1', 'front')])]);
     expect(map.screens.filter((s) => s.kind === 'project').map((s) => s.projectId)).toEqual(['front', 'back']);
     expect(map.screens.filter((s) => s.kind === 'desk').map((s) => s.managerId)).toEqual(['d1']);
@@ -343,20 +383,20 @@ describe('les écrans du village', () => {
     expect(map.screens.find((s) => s.kind === 'project')!.key).toBe('proj:front');
   });
 
-  it('les écrans de poste restent dans les murs', () => {
+  it('les écrans de poste restent sur leur îlot', () => {
     const map = layout([
-      society('s', [project('front')], ['a', 'b', 'c', 'd'].map((n) => dev(`d${n}`, 'front', `m${n}`))),
+      society('s', [project('front')], [coordinator('m'), ...['a', 'b', 'c', 'd', 'e', 'f'].map((n) => dev(`d${n}`, 'front'))]),
     ]);
-    const office = map.offices[0];
+    const island = map.islands[0];
     for (const s of map.screens.filter((x) => x.kind === 'desk')) {
-      expect(s.x).toBeGreaterThanOrEqual(office.x);
-      expect(s.y).toBeGreaterThanOrEqual(office.y);
-      expect(s.x + TILE).toBeLessThanOrEqual(office.x + office.w);
-      expect(s.y + TILE).toBeLessThanOrEqual(office.y + office.h);
+      expect(s.x).toBeGreaterThanOrEqual(island.x);
+      expect(s.y).toBeGreaterThanOrEqual(island.y);
+      expect(s.x + TILE).toBeLessThanOrEqual(island.x + island.w);
+      expect(s.y + TILE).toBeLessThanOrEqual(island.y + island.h);
     }
   });
 
-  it('ne recouvre ni un poste ni un siège de sous-agent', () => {
+  it('ne recouvre pas le personnage assis devant', () => {
     const map = layout([society('s', [project('front')], [dev('d1', 'front', 'mi', [subagent('s1'), subagent('s2')])])]);
     const screen = map.screens.find((s) => s.kind === 'desk')!;
     expect(agentAt(map, { x: screen.x + 2, y: screen.y + 2 })).toBeNull();
@@ -369,24 +409,23 @@ describe('les écrans du village', () => {
     expect(screenAt(map, { x: screen.x - 40, y: screen.y - 40 })).toBeNull();
   });
 
-  /*
-   * The project screen sits inside its building, so both hit tests answer for
-   * that point — the canvas asks the screen first.
-   */
-  it('l’écran d’un projet est bien devant son bâtiment', () => {
+  it('l’écran d’un projet est sur le mur du fond, au-dessus de son nom', () => {
     const map = layout([society('s', [project('front')], [dev('d1', 'front')])]);
     const screen = map.screens.find((x) => x.kind === 'project')!;
-    expect(officeAt(map, { x: screen.x + 3, y: screen.y + 3 })?.id).toBe('front');
+    const spot = map.projects[0];
+    expect(screen.x).toBeGreaterThanOrEqual(spot.x);
+    expect(screen.x + TILE).toBeLessThanOrEqual(spot.x + spot.w);
+    expect(screen.y).toBeLessThan(map.islands[0].y);
     expect(screenAt(map, { x: screen.x + 3, y: screen.y + 3 })?.key).toBe('proj:front');
   });
 });
 
 describe('le clic sur la carte', () => {
   const map = layout([society('s', [project('front')], [coordinator('m1'), dev('d1', 'front', 'mi', [subagent('s1')])])]);
-  const d1 = map.offices[0].agents.find((a) => a.big)!;
-  const m1 = map.districts[0].agents.find((a) => a.big)!;
+  const m1 = map.islands[0].agents[0];
+  const d1 = map.islands[0].agents[1];
 
-  it('trouve le personnage sous le point, dans un bâtiment comme sur la place', () => {
+  it('trouve le personnage sous le point, manager comme dev', () => {
     expect(agentAt(map, { x: d1.x + 2, y: d1.y + 2 })?.managerId).toBe('d1');
     expect(agentAt(map, { x: m1.x + 2, y: m1.y + 2 })?.managerId).toBe('m1');
   });
@@ -399,9 +438,10 @@ describe('le clic sur la carte', () => {
     expect(agentAt(map, { x: d1.x + TILE * 1.4, y: d1.y + TILE * 1.4 })?.id).toBe(d1.id);
   });
 
-  it('la place appartient au quartier de sa société', () => {
-    const p = map.districts[0].plaza;
-    expect(districtAt(map, { x: p.x + 2, y: p.y + p.h - 2 })?.id).toBe('s');
-    expect(officeAt(map, { x: p.x + 2, y: p.y + p.h - 2 })).toBeNull();
+  it('le coin café appartient au plateau de sa société, hors de tout îlot', () => {
+    const f = map.districts[0].front;
+    expect(districtAt(map, { x: f.x + 2, y: f.y + f.h - 2 })?.id).toBe('s');
+    expect(islandAt(map, { x: f.x + 2, y: f.y + f.h - 2 })).toBeNull();
+    expect(islandAt(map, { x: d1.x + 2, y: d1.y + 2 })?.id).toBe('mi');
   });
 });

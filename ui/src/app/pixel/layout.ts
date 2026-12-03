@@ -1,45 +1,57 @@
 /**
  * Where everything stands on the map (rfc-societes-multi-projets §5).
  *
- * A society is a DISTRICT. Each of its projects is a BUILDING in it, and the
- * devs work inside the building of their project, one desk each. The
- * managers who coordinate a mission stand on the district's PLAZA, below the
- * buildings: they belong to no project in particular — that is their job.
+ * A society is ONE open-plan floor. Its teams sit together: each MISSION is
+ * an island of desks — the manager at the head, then one dev per project —
+ * because a mission is the unit you drive and wait on. A dev's project is a
+ * property of their desk (its colour and its label), not a room they sit in.
  *
- * A legacy manager (migrated from the one-repository model) codes in its one
- * project, so it sits at a desk in that building like a dev.
+ * The projects themselves hang on the back wall: one screen each, in the
+ * project's colour, with its name below. That is the legend for the desk
+ * colours, and where a project's own preview is started. At the left end of
+ * that wall, the ticket board: where missions come from.
  *
- * Laid out *deterministically*: the daemon rebuilds and resends the world
- * every second, so anything that depended on chance would reshuffle the
- * village at 1 Hz. Variation comes from hashing an id, which is stable for the
- * life of an agent.
+ * Laid out *deterministically*: the daemon resends the world every second,
+ * so anything that depended on chance would reshuffle the village at 1 Hz.
  */
 import { TILE } from './sprites';
 import type { Manager, Project, Society } from '../protocol';
 
-/** Interior geometry, in tiles. */
+/** Floor geometry, in tiles. */
 export const WALL = 1;
-/** How much room one desk cluster takes. */
-export const POD_W = 7;
-export const POD_H = 6;
-/** Desks per row before a building grows downwards instead of sideways. */
-export const PODS_PER_ROW = 3;
-/** An empty building still needs to look like a room. */
-export const MIN_PODS_W = 1;
-export const MIN_PODS_H = 1;
-/** Buildings side by side in a district before a new row starts. */
-export const BUILDINGS_PER_ROW = 3;
-/** Between two buildings of one district. */
-export const BUILDING_GAP = 1;
-/** District border, in tiles, around its buildings and plaza. */
-export const PAD = 1;
-/** Manager pods side by side on a plaza before a new row starts. */
-export const PLAZA_PER_ROW = 4;
-/** Space between districts, so they read as separate quarters. */
-export const GAP = 3;
+/** One seat at an island: desk, chair, and the label below. */
+export const SEAT_W = 4;
+export const SEAT_H = 6;
+/** Seats in a row before an island grows a second row. */
+export const SEATS_PER_ROW = 5;
+/** The island's header: the mission's name above its desks. */
+export const ISLAND_HEAD = 1;
+/** Islands side by side on a floor before a new row starts. */
+export const ISLANDS_PER_ROW = 2;
+/** Between two islands. */
+export const ISLAND_GAP = 2;
+/** One project's place on the back wall. */
+export const PROJECT_W = 5;
+/** The ticket board, at the left end of the back wall. */
+export const BOARD_W = 3;
+/** The wall, the row of project names below it, and a walkway. */
+export const BACK = 3;
+/** The coffee corner and the entrance at the front of the floor. */
+export const FRONT = 4;
+/** Floors side by side before a new row starts. */
 export const DISTRICTS_PER_ROW = 2;
-/** Kept for callers of the previous layout: a district is the old office. */
-export const OFFICES_PER_ROW = DISTRICTS_PER_ROW;
+/** Space between floors, and round the edge of the map. */
+export const GAP = 3;
+/** A floor is never narrower than this, so an empty one still reads as an office. */
+export const MIN_FLOOR_W = 22;
+
+/**
+ * Project colours, by position in the society: distinct within a floor.
+ * No amber — everywhere in this village amber means an agent wants you.
+ */
+export const PROJECT_COLORS = ['#5b9dff', '#4ec98a', '#a78bfa', '#f472b6', '#3fc9d4', '#e6c34a', '#f4836f', '#9aa7bd'];
+/** A coordinating manager wears the suit, not a project's colour. */
+export const MANAGER_COLOR = '#34405a';
 
 export interface AgentSpot {
   id: string;
@@ -50,6 +62,7 @@ export interface AgentSpot {
   role: 'manager' | 'dev';
   name: string;
   state: string;
+  /** Shirt colour: the project's for a dev, the suit for a manager. */
   color: string;
   blocked: boolean;
   big: boolean;
@@ -61,6 +74,11 @@ export interface AgentSpot {
 export interface DeskSpot {
   key: string;
   branch: string;
+  /** What the desk is tagged with: its project, or nothing for a coordinator. */
+  projectId: string | null;
+  projectName: string | null;
+  color: string | null;
+  role: 'manager' | 'dev';
   x: number;
   y: number;
 }
@@ -68,9 +86,8 @@ export interface DeskSpot {
 /**
  * A screen you can look at a project on.
  *
- * The one standing in front of a building runs the REPOSITORY as it is on
- * disk; the one at a desk runs THAT WORKTREE — what this dev has built, which
- * is the thing you actually want to compare.
+ * The one on the back wall runs the REPOSITORY as it is on disk; the one at
+ * a desk runs THAT WORKTREE — what this dev has built.
  */
 export interface ScreenSpot {
   /** The preview key the daemon uses: a member id, or `proj:<projectId>`. */
@@ -84,13 +101,24 @@ export interface ScreenSpot {
   y: number;
 }
 
-/** A project's building. */
-export interface Office {
-  /** The project id. */
+/** A project on the back wall: its screen, colour and name. */
+export interface ProjectSpot {
   id: string;
   societyId: string;
   name: string;
-  /** Outer bounds including walls, in world pixels. */
+  color: string;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+/** A mission's island of desks. */
+export interface Island {
+  /** The mission id. */
+  id: string;
+  societyId: string;
+  name: string;
   x: number;
   y: number;
   w: number;
@@ -100,7 +128,7 @@ export interface Office {
   blocked: boolean;
 }
 
-/** A society's quarter: its buildings, and the plaza its managers stand on. */
+/** A society's floor. */
 export interface District {
   /** The society id. */
   id: string;
@@ -109,10 +137,12 @@ export interface District {
   y: number;
   w: number;
   h: number;
-  plaza: { x: number; y: number; w: number; h: number };
-  /** Coordinating managers' desks, on the plaza. */
-  desks: DeskSpot[];
-  agents: AgentSpot[];
+  projects: ProjectSpot[];
+  islands: Island[];
+  /** The ticket board on the back wall: click it to start a mission from a ticket. */
+  board: { x: number; y: number; w: number; h: number };
+  /** The front of the floor: coffee corner, sofa, entrance. */
+  front: { x: number; y: number; w: number; h: number };
   blocked: boolean;
 }
 
@@ -120,8 +150,10 @@ export interface MapLayout {
   width: number;
   height: number;
   districts: District[];
-  /** Every building, flat: drawing and hit-testing walk this once. */
-  offices: Office[];
+  /** Every island, flat: drawing and hit-testing walk this once. */
+  islands: Island[];
+  /** Every project on every back wall, flat. */
+  projects: ProjectSpot[];
   /** Every screen on the map, flat: hit-testing walks this once. */
   screens: ScreenSpot[];
 }
@@ -144,251 +176,218 @@ export function memberName(m: Manager): string {
   return m.title ?? m.mission ?? m.sessionId.slice(0, 8);
 }
 
-/** Who sits in a project's building: its devs, and legacy managers coding in it. */
-export function membersIn(society: Society, project: Project): Manager[] {
-  return society.managers.filter((m) => m.projectId === project.id);
+/** What a mission is called: its title, or the first line of its brief. */
+export function missionTitle(m: { title?: string; text: string }): string {
+  return (m.title ?? '').trim() || m.text.split('\n')[0].trim();
 }
 
-/** Who stands on the plaza: managers coordinating a mission. */
-export function coordinatorsOf(society: Society): Manager[] {
-  return society.managers.filter((m) => m.role === 'manager' && !m.projectId);
+/** The colour a project gets on its floor. */
+export function projectColor(society: Society, projectId: string | null): string | null {
+  if (!projectId) return null;
+  const i = (society.projects ?? []).findIndex((p) => p.id === projectId);
+  return PROJECT_COLORS[(i < 0 ? 0 : i) % PROJECT_COLORS.length];
 }
 
-/**
- * Members whose project is no longer listed (removed while they worked) would
- * otherwise vanish from the map. They wait on the plaza instead.
- */
-function strays(society: Society): Manager[] {
-  const ids = new Set((society.projects ?? []).map((p) => p.id));
-  return society.managers.filter((m) => m.projectId && !ids.has(m.projectId));
-}
+/** A manager who coordinates rather than codes in one project. */
+const coordinates = (m: Manager) => m.role === 'manager' && !m.projectId;
 
-/** Interior size in tiles, grown to fit the desks it must hold. */
-export function officeTiles(podCount: number): { w: number; h: number } {
-  const cols = Math.max(MIN_PODS_W, Math.min(PODS_PER_ROW, Math.max(1, podCount)));
-  const rows = Math.max(MIN_PODS_H, Math.ceil(Math.max(1, podCount) / PODS_PER_ROW));
-  return { w: cols * POD_W + WALL * 2, h: rows * POD_H + WALL * 2 + 2 };
-}
-
-/**
- * One desk: the member standing at it and, for a member working in a
- * worktree, the monitor on its desk as a screen. Subagents get no desk of
- * their own: members work as sessions, and a subagent's blocker still marks
- * its member's desk.
- */
-function pod(
-  m: Manager,
-  dx: number,
-  dy: number,
-  societyId: string,
-  withScreen: boolean,
-): { desk: DeskSpot; agents: AgentSpot[]; screen: ScreenSpot | null; blocked: boolean } {
-  const desk: DeskSpot = { key: m.id, branch: m.branch ?? 'sans branche', x: dx, y: dy };
-  let blocked = Boolean(m.blocker);
-  const agents: AgentSpot[] = [
-    {
-      id: `m:${m.id}`,
-      managerId: m.id,
-      missionId: m.missionId ?? null,
-      role: m.role === 'dev' ? 'dev' : 'manager',
-      name: memberName(m),
-      state: m.state,
-      color: m.color,
-      blocked: Boolean(m.blocker),
-      big: true,
-      driveable: m.driveable,
-      // Seated in front of the desk, back to us, facing the monitor.
-      x: dx + px(0.75),
-      y: dy + px(1),
-    },
-  ];
-
-  for (const a of m.subagents) blocked ||= Boolean(a.blocker);
-
-  const screen: ScreenSpot | null = withScreen
-    ? {
-        key: m.id,
-        kind: 'desk',
-        managerId: m.id,
-        projectId: m.projectId,
-        societyId,
-        label: m.role === 'dev' ? memberName(m) : (m.branch ?? m.id),
-        // The desk's own monitor: clicking it runs what this member built.
-        x: dx + px(1),
-        y: dy - px(0.5),
-      }
-    : null;
-
-  return { desk, agents, screen, blocked };
-}
-
-/** A district's size before placement: buildings in rows, plaza below. */
-function measure(society: Society) {
-  const projects = society.projects ?? [];
-  const buildings = projects.map((p) => {
-    const members = membersIn(society, p);
-    return { project: p, members, dim: officeTiles(members.length) };
-  });
-
-  const rows: (typeof buildings)[] = [];
-  for (let i = 0; i < buildings.length; i += BUILDINGS_PER_ROW) {
-    rows.push(buildings.slice(i, i + BUILDINGS_PER_ROW));
+/** Each mission's team, manager first, then its devs in project order. */
+function teams(society: Society): { id: string; name: string; members: Manager[] }[] {
+  const order = new Map((society.projects ?? []).map((p, i) => [p.id, i]));
+  const missions = new Map((society.missions ?? []).map((m) => [m.id, m]));
+  const groups = new Map<string, Manager[]>();
+  for (const m of society.managers) {
+    const key = m.missionId || m.id;
+    const list = groups.get(key) ?? [];
+    list.push(m);
+    groups.set(key, list);
   }
+  return [...groups.entries()].map(([id, members]) => {
+    members.sort((a, b) => {
+      const ra = a.role === 'manager' ? 0 : 1;
+      const rb = b.role === 'manager' ? 0 : 1;
+      if (ra !== rb) return ra - rb;
+      return (order.get(a.projectId ?? '') ?? 99) - (order.get(b.projectId ?? '') ?? 99) || a.id.localeCompare(b.id);
+    });
+    const lead = members.find((m) => m.role === 'manager') ?? members[0];
+    const mission = missions.get(id);
+    return { id, name: (mission && missionTitle(mission)) || lead.title || lead.mission || 'mission', members };
+  });
+}
+
+/** An island's size in tiles, grown to fit its seats. */
+export function islandTiles(seats: number): { w: number; h: number } {
+  const cols = Math.max(1, Math.min(SEATS_PER_ROW, seats));
+  const rows = Math.max(1, Math.ceil(seats / SEATS_PER_ROW));
+  return { w: cols * SEAT_W + 1, h: ISLAND_HEAD + rows * SEAT_H };
+}
+
+/** A floor's size before placement. */
+function measure(society: Society) {
+  const groups = teams(society).map((t) => ({ ...t, dim: islandTiles(t.members.length) }));
+  const rows: (typeof groups)[] = [];
+  for (let i = 0; i < groups.length; i += ISLANDS_PER_ROW) rows.push(groups.slice(i, i + ISLANDS_PER_ROW));
   const rowDims = rows.map((r) => ({
-    w: r.reduce((n, b) => n + b.dim.w, 0) + BUILDING_GAP * Math.max(0, r.length - 1),
-    h: Math.max(...r.map((b) => b.dim.h)),
+    w: r.reduce((n, g) => n + g.dim.w, 0) + ISLAND_GAP * Math.max(0, r.length - 1),
+    h: Math.max(...r.map((g) => g.dim.h)),
   }));
-  const buildingsW = Math.max(0, ...rowDims.map((d) => d.w));
-  const buildingsH =
-    rowDims.reduce((n, d) => n + d.h, 0) + BUILDING_GAP * Math.max(0, rowDims.length - 1);
-
-  const onPlaza = [...coordinatorsOf(society), ...strays(society)];
-  const perRow = Math.max(
-    1,
-    Math.min(PLAZA_PER_ROW, Math.max(onPlaza.length, Math.floor(buildingsW / POD_W) || 1)),
-  );
-  const plazaRows = Math.max(1, Math.ceil(onPlaza.length / perRow));
-  const plazaW = Math.max(buildingsW, perRow * POD_W, 2 * POD_W);
-  // +2: room below the pods for the district's signpost and its name.
-  const plazaH = plazaRows * POD_H + 2;
-
-  const innerW = Math.max(buildingsW, plazaW);
+  const islandsW = Math.max(0, ...rowDims.map((d) => d.w));
+  const islandsH = rowDims.reduce((n, d) => n + d.h, 0) + ISLAND_GAP * Math.max(0, rowDims.length - 1);
+  const projectsW = (society.projects ?? []).length * PROJECT_W;
+  // The projects are centred: room for the board on either side keeps them clear of it.
+  const inner = Math.max(MIN_FLOOR_W - WALL * 2, islandsW + 2, projectsW + 2 * (BOARD_W + 2));
   return {
-    buildings,
     rows,
     rowDims,
-    onPlaza,
-    perRow,
-    plazaW: innerW,
-    plazaH,
-    buildingsH,
-    w: innerW + PAD * 2,
-    h: PAD + buildingsH + (buildingsH ? BUILDING_GAP : 0) + plazaH + PAD,
+    inner,
+    w: inner + WALL * 2,
+    h: BACK + Math.max(islandsH, SEAT_H) + 1 + FRONT,
   };
 }
 
 export function layout(societies: Society[]): MapLayout {
   const districts: District[] = [];
-  const offices: Office[] = [];
+  const islands: Island[] = [];
+  const projects: ProjectSpot[] = [];
   const screens: ScreenSpot[] = [];
 
   const sized = societies.map((s) => ({ society: s, m: measure(s) }));
   const gridRows: (typeof sized)[] = [];
-  for (let i = 0; i < sized.length; i += DISTRICTS_PER_ROW) {
-    gridRows.push(sized.slice(i, i + DISTRICTS_PER_ROW));
-  }
+  for (let i = 0; i < sized.length; i += DISTRICTS_PER_ROW) gridRows.push(sized.slice(i, i + DISTRICTS_PER_ROW));
 
   let cursorY = GAP;
   let widest = 0;
 
   for (const row of gridRows) {
-    // Every district in a row shares that row's height, so the map stays a grid.
     const rowH = Math.max(...row.map((r) => r.m.h));
     let cursorX = GAP;
 
     for (const { society, m } of row) {
-      const ox = px(cursorX);
-      const oy = px(cursorY);
-      let districtBlocked = false;
+      const dx = px(cursorX);
+      const dy = px(cursorY);
+      const floorProjects: ProjectSpot[] = [];
+      const floorIslands: Island[] = [];
+      let floorBlocked = false;
 
-      // ------------------------------------------------------- buildings
-      let by = cursorY + PAD;
-      m.rows.forEach((buildingRow, ri) => {
-        let bx = cursorX + PAD;
-        for (const b of buildingRow) {
-          const bxPx = px(bx);
-          const byPx = px(by);
-          const desks: DeskSpot[] = [];
-          const agents: AgentSpot[] = [];
-          let blocked = false;
+      // The back wall: one place per project, centred along it.
+      const list = society.projects ?? [];
+      const startX = cursorX + WALL + Math.floor((m.inner - list.length * PROJECT_W) / 2);
+      list.forEach((p: Project, i) => {
+        const spot: ProjectSpot = {
+          id: p.id,
+          societyId: society.id,
+          name: p.name,
+          color: PROJECT_COLORS[i % PROJECT_COLORS.length],
+          x: px(startX + i * PROJECT_W),
+          y: dy,
+          w: px(PROJECT_W),
+          h: px(BACK - 1),
+        };
+        floorProjects.push(spot);
+        screens.push({
+          key: `proj:${p.id}`,
+          kind: 'project',
+          managerId: null,
+          projectId: p.id,
+          societyId: society.id,
+          label: p.name,
+          x: spot.x + px(PROJECT_W / 2) - TILE / 2,
+          y: dy + 1,
+        });
+      });
 
-          b.members.forEach((member, pi) => {
-            const col = pi % PODS_PER_ROW;
-            const prow = Math.floor(pi / PODS_PER_ROW);
-            // +2 vertically: the back wall band sits above the usable floor.
-            const dx = bxPx + px(WALL + col * POD_W + 0.5);
-            const dy = byPx + px(WALL + 2 + prow * POD_H + 0.5);
-            const p = pod(member, dx, dy, society.id, true);
-            desks.push(p.desk);
-            agents.push(...p.agents);
-            if (p.screen) screens.push(p.screen);
-            blocked ||= p.blocked;
-          });
-
-          const h = m.rowDims[ri].h;
-          offices.push({
-            id: b.project.id,
+      // The islands, centred on the floor, row by row.
+      let iy = cursorY + BACK;
+      m.rows.forEach((teamRow, ri) => {
+        let ix = cursorX + WALL + Math.floor((m.inner - m.rowDims[ri].w) / 2);
+        for (const team of teamRow) {
+          const island: Island = {
+            id: team.id,
             societyId: society.id,
-            name: b.project.name,
-            x: bxPx,
-            y: byPx,
-            w: px(b.dim.w),
-            h: px(h),
-            desks,
-            agents,
-            blocked,
+            name: team.name,
+            x: px(ix),
+            y: px(iy),
+            w: px(team.dim.w),
+            h: px(team.dim.h),
+            desks: [],
+            agents: [],
+            blocked: false,
+          };
+          team.members.forEach((member, si) => {
+            const col = si % SEATS_PER_ROW;
+            const srow = Math.floor(si / SEATS_PER_ROW);
+            const sx = island.x + px(0.5 + col * SEAT_W);
+            const sy = island.y + px(ISLAND_HEAD + srow * SEAT_H) + 10;
+            const lead = coordinates(member);
+            const color = lead ? MANAGER_COLOR : (projectColor(society, member.projectId) ?? MANAGER_COLOR);
+            const role = member.role === 'dev' ? 'dev' : 'manager';
+            island.desks.push({
+              key: member.id,
+              branch: member.branch ?? 'sans branche',
+              projectId: member.projectId,
+              projectName: lead ? null : (member.projectName ?? member.folder ?? null),
+              color: lead ? null : color,
+              role,
+              x: sx,
+              y: sy,
+            });
+            island.agents.push({
+              id: `m:${member.id}`,
+              managerId: member.id,
+              missionId: member.missionId || null,
+              role,
+              name: memberName(member),
+              state: member.state,
+              color,
+              blocked: Boolean(member.blocker),
+              big: true,
+              driveable: member.driveable,
+              // Seated in front of the desk, back to us, facing the monitor.
+              x: sx + px(0.75),
+              y: sy + px(1),
+            });
+            island.blocked ||= Boolean(member.blocker) || member.subagents.some((a) => a.blocker);
+            // Whoever codes in a worktree gets its monitor as a screen.
+            if (!lead) {
+              screens.push({
+                key: member.id,
+                kind: 'desk',
+                managerId: member.id,
+                projectId: member.projectId,
+                societyId: society.id,
+                label: memberName(member),
+                x: sx + px(1),
+                y: sy - px(0.5),
+              });
+            }
           });
-          districtBlocked ||= blocked;
-
-          // The repository's own screen stands at the front of its building,
-          // beside the signpost that names it.
-          screens.push({
-            key: `proj:${b.project.id}`,
-            kind: 'project',
-            managerId: null,
-            projectId: b.project.id,
-            societyId: society.id,
-            label: b.project.name,
-            x: bxPx + px(b.dim.w) / 2 + px(1.4),
-            y: byPx + px(h) - px(1.6),
-          });
-
-          bx += b.dim.w + BUILDING_GAP;
+          floorBlocked ||= island.blocked;
+          floorIslands.push(island);
+          ix += team.dim.w + ISLAND_GAP;
         }
-        by += m.rowDims[ri].h + BUILDING_GAP;
+        iy += m.rowDims[ri].h + ISLAND_GAP;
       });
 
-      // ----------------------------------------------------------- plaza
-      const plazaTop = cursorY + PAD + m.buildingsH + (m.buildingsH ? BUILDING_GAP : 0);
-      const plaza = {
-        x: px(cursorX + PAD),
-        y: px(plazaTop),
-        w: px(m.plazaW),
-        h: px(m.plazaH),
-      };
-      const desks: DeskSpot[] = [];
-      const agents: AgentSpot[] = [];
-      m.onPlaza.forEach((member, i) => {
-        const col = i % m.perRow;
-        const prow = Math.floor(i / m.perRow);
-        const dx = plaza.x + px(col * POD_W + 0.5);
-        // A tile and a half down: the branch label above the monitor must
-        // clear the building names along the plaza's top edge.
-        const dy = plaza.y + px(prow * POD_H + 1.5);
-        // A coordinator's directory holds every project: no single app to run.
-        const p = pod(member, dx, dy, society.id, false);
-        desks.push(p.desk);
-        agents.push(...p.agents);
-        districtBlocked ||= p.blocked;
-      });
-
+      const h = px(rowH);
       districts.push({
         id: society.id,
         name: society.name,
-        x: ox,
-        y: oy,
+        x: dx,
+        y: dy,
         w: px(m.w),
-        h: px(rowH),
-        plaza,
-        desks,
-        agents,
-        blocked: districtBlocked,
+        h,
+        projects: floorProjects,
+        islands: floorIslands,
+        board: { x: dx + px(WALL + 1), y: dy, w: px(BOARD_W), h: px(BACK - 1) },
+        front: { x: dx + px(WALL), y: dy + h - px(FRONT), w: px(m.inner), h: px(FRONT - WALL) },
+        blocked: floorBlocked,
       });
+      islands.push(...floorIslands);
+      projects.push(...floorProjects);
 
       cursorX += m.w + GAP;
       widest = Math.max(widest, cursorX);
     }
-
     cursorY += rowH + GAP;
   }
 
@@ -396,7 +395,8 @@ export function layout(societies: Society[]): MapLayout {
     width: px(Math.max(widest, 1) + GAP),
     height: px(cursorY + GAP),
     districts,
-    offices,
+    islands,
+    projects,
     screens,
   };
 }
@@ -404,19 +404,12 @@ export function layout(societies: Society[]): MapLayout {
 /**
  * Which screen is under a world point.
  *
- * Checked BEFORE agents and buildings by the canvas: a screen standing in a
- * room is on top of the floor, and clicking the glass has to mean the screen
- * rather than the project behind it.
+ * Checked BEFORE agents by the canvas: a monitor sits just above its agent,
+ * and clicking the glass has to mean the screen.
  */
-export function screenAt(
-  map: MapLayout,
-  point: { x: number; y: number },
-  size = TILE,
-): ScreenSpot | null {
+export function screenAt(map: MapLayout, point: { x: number; y: number }, size = TILE): ScreenSpot | null {
   for (const s of map.screens) {
-    if (point.x >= s.x && point.x <= s.x + size && point.y >= s.y && point.y <= s.y + size) {
-      return s;
-    }
+    if (point.x >= s.x && point.x <= s.x + size && point.y >= s.y && point.y <= s.y + size) return s;
   }
   return null;
 }
@@ -424,19 +417,24 @@ export function screenAt(
 const inside = (r: { x: number; y: number; w: number; h: number }, p: { x: number; y: number }) =>
   p.x >= r.x && p.x <= r.x + r.w && p.y >= r.y && p.y <= r.y + r.h;
 
-/** Which building is under a world point. */
-export function officeAt(map: MapLayout, point: { x: number; y: number }): Office | null {
-  return map.offices.find((o) => inside(o, point)) ?? null;
+/** Which mission island is under a world point. */
+export function islandAt(map: MapLayout, point: { x: number; y: number }): Island | null {
+  return map.islands.find((o) => inside(o, point)) ?? null;
 }
 
-/** Which district — building, plaza or the pavement between — is under a point. */
+/** Which floor's ticket board is under a point. */
+export function boardAt(map: MapLayout, point: { x: number; y: number }): District | null {
+  return map.districts.find((d) => inside(d.board, point)) ?? null;
+}
+
+/** Which society's floor is under a point. */
 export function districtAt(map: MapLayout, point: { x: number; y: number }): District | null {
   return map.districts.find((d) => inside(d, point)) ?? null;
 }
 
-/** Every character on the map, buildings and plazas alike, in draw order. */
+/** Every character on the map, in draw order. */
 export function allAgents(map: MapLayout): AgentSpot[] {
-  return [...map.offices.flatMap((o) => o.agents), ...map.districts.flatMap((d) => d.agents)];
+  return map.islands.flatMap((o) => o.agents);
 }
 
 /**
@@ -445,16 +443,11 @@ export function allAgents(map: MapLayout): AgentSpot[] {
  * Later entries win, matching draw order: a character drawn on top of another
  * is the one the click belongs to.
  */
-export function agentAt(
-  map: MapLayout,
-  point: { x: number; y: number },
-  size = TILE,
-): AgentSpot | null {
+export function agentAt(map: MapLayout, point: { x: number; y: number }, size = TILE): AgentSpot | null {
   let hit: AgentSpot | null = null;
   for (const a of allAgents(map)) {
     const w = a.big ? size * 1.5 : size;
-    const h = a.big ? size * 1.5 : size;
-    if (point.x >= a.x && point.x <= a.x + w && point.y >= a.y && point.y <= a.y + h) hit = a;
+    if (point.x >= a.x && point.x <= a.x + w && point.y >= a.y && point.y <= a.y + w) hit = a;
   }
   return hit;
 }

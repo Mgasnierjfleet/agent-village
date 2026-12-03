@@ -426,3 +426,105 @@ export async function listWorktrees(repoPath) {
 	if (cur.path) out.push(cur);
 	return out;
 }
+
+// ------------------------------------------------------- existing branches
+
+/** A branch name the user typed or picked: git's own rules, nothing invented. */
+export async function isValidBranchName(name, cwd) {
+	const n = String(name ?? '').trim();
+	if (!n || n.startsWith('-')) return false;
+	const r = await git(['check-ref-format', '--branch', n], { cwd });
+	return r.ok;
+}
+
+/**
+ * Every branch of a repository, local and remote, most recent first.
+ *
+ * Remote branches are named without their remote (`origin/feat/x` → `feat/x`)
+ * and merged with the local one of the same name: picking a branch means
+ * picking a name, and git checks out whichever side exists. `inUse` is the
+ * worktree that already has it checked out — git will not open a branch twice.
+ */
+export async function listBranches(repoPath) {
+	const [refs, trees] = await Promise.all([
+		git(
+			['for-each-ref', '--sort=-committerdate', '--format=%(refname)%09%(committerdate:unix)%09%(subject)', 'refs/heads', 'refs/remotes'],
+			{ cwd: repoPath },
+		),
+		git(['worktree', 'list', '--porcelain'], { cwd: repoPath }),
+	]);
+	if (!refs.ok) return { ok: false, error: refs.stderr || refs.error };
+
+	const inUse = new Map();
+	let current = null;
+	for (const line of (trees.ok ? trees.stdout : '').split('\n')) {
+		if (line.startsWith('worktree ')) current = line.slice(9);
+		else if (line.startsWith('branch refs/heads/') && current) inUse.set(line.slice(18), current);
+	}
+
+	const byName = new Map();
+	for (const line of refs.stdout.split('\n').filter(Boolean)) {
+		const [ref, when, ...subject] = line.split('\t');
+		let name;
+		let remote = null;
+		if (ref.startsWith('refs/heads/')) name = ref.slice(11);
+		else {
+			const rest = ref.slice(13); // refs/remotes/
+			const slash = rest.indexOf('/');
+			if (slash < 0) continue;
+			remote = rest.slice(0, slash);
+			name = rest.slice(slash + 1);
+			if (name === 'HEAD') continue;
+		}
+		const b = byName.get(name) ?? { name, local: false, remote: null, date: 0, subject: '', inUse: null };
+		if (remote) b.remote ??= remote;
+		else b.local = true;
+		const t = Number(when) * 1000;
+		if (t > b.date) {
+			b.date = t;
+			b.subject = subject.join('\t');
+		}
+		b.inUse = inUse.get(name) ?? null;
+		byName.set(name, b);
+	}
+	return { ok: true, branches: [...byName.values()].sort((a, b) => b.date - a.date) };
+}
+
+/** Where a branch lives in a repository: locally, on a remote, or not at all. */
+export async function findBranch(repoPath, name) {
+	const local = await git(['rev-parse', '--verify', '--quiet', `refs/heads/${name}`], { cwd: repoPath });
+	if (local.ok) return { local: true, remote: null };
+	const remotes = await git(['for-each-ref', '--format=%(refname)', `refs/remotes/*/${name}`], { cwd: repoPath });
+	const ref = remotes.ok ? remotes.stdout.split('\n').filter(Boolean)[0] : null;
+	if (ref) return { local: false, remote: ref.slice(13, ref.length - name.length - 1) };
+	return null;
+}
+
+/** Download the remote branches, so one pushed by a colleague can be picked. */
+export async function fetchBranches(repoPath) {
+	const r = await git(['fetch', '--all', '--prune', '--quiet'], { cwd: repoPath, timeout: 60_000 });
+	return r.ok ? { ok: true } : { ok: false, error: (r.stderr || r.error || 'échec').split('\n').pop().slice(0, 200) };
+}
+
+/**
+ * Open an EXISTING branch in a new worktree: the local one, or a local branch
+ * tracking the remote one when only the remote has it.
+ */
+export async function checkoutWorktree({ repoPath, dest, branch, remote = null }) {
+	if (fs.existsSync(dest)) return { ok: false, error: `workspace déjà présent : ${dest}` };
+	fs.mkdirSync(path.dirname(dest), { recursive: true });
+	const args = remote
+		? ['worktree', 'add', '--track', '-b', branch, '--', dest, `${remote}/${branch}`]
+		: ['worktree', 'add', '--', dest, branch];
+	const r = await git(args, { cwd: repoPath, timeout: 180_000 });
+	if (!r.ok) return { ok: false, error: (r.stderr || r.error || 'échec').split('\n').pop().slice(0, 200) };
+	return { ok: true, worktreePath: dest, branch };
+}
+
+/** Put an existing worktree (a warm spare) on an existing branch. */
+export async function switchWorktree({ worktreePath, branch, remote = null }) {
+	const args = remote ? ['switch', '--track', '-c', branch, `${remote}/${branch}`] : ['switch', branch];
+	const r = await git(args, { cwd: worktreePath, timeout: 120_000 });
+	if (!r.ok) return { ok: false, error: (r.stderr || r.error || 'échec').split('\n').pop().slice(0, 200) };
+	return { ok: true };
+}

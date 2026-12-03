@@ -172,6 +172,24 @@ export class VillageService {
     es.addEventListener('error', () => this.link.set('retrying'));
   }
 
+  /**
+   * Upload one file for a mission. It is kept by the daemon until the mission
+   * launches, and named only by the id returned here.
+   */
+  async upload(file: File): Promise<{ ok: boolean; id?: string; name?: string; size?: number; error?: string }> {
+    try {
+      const res = await fetch(`/api/upload?name=${encodeURIComponent(file.name || 'fichier')}`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/octet-stream' },
+        body: file,
+      });
+      const r = await res.json().catch(() => null);
+      return r ?? { ok: false, error: `envoi refusé (${res.status})` };
+    } catch {
+      return { ok: false, error: 'daemon injoignable' };
+    }
+  }
+
   /** Every action goes through here, so the transport lives in one place. */
   async send<T extends Reply = Reply>(message: OutboundMessage): Promise<T> {
     let res: Response;

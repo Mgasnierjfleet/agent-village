@@ -11,6 +11,7 @@ import { ChangeDetectionStrategy, Component, computed, input, output, signal } f
 import { CharacterComponent } from './character';
 import { IconComponent } from './icon';
 import { STATE_LABEL } from './society-panel';
+import { missionTitle } from './pixel/layout';
 import type { Manager, Renderable, Society, Subagent } from './protocol';
 
 /**
@@ -232,7 +233,7 @@ export class SocietyComponent {
         const mission = missions.get(m.missionId);
         g = {
           key,
-          title: mission?.text ?? m.mission ?? '',
+          title: (mission && missionTitle(mission)) || m.mission || '',
           path: mission?.dir ?? m.worktreePath,
           branch: m.branch ?? 'sans branche',
           managers: [],

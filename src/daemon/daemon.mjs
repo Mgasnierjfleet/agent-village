@@ -28,15 +28,18 @@ import {
 	resolveProject,
 	missionProjectsDetailed,
 	pasteInto,
+	TITLE_MAX,
 } from '../model/missions.mjs';
 import { createRelay } from '../model/relay.mjs';
 import { resolveShortRoot, checkPathBudget } from '../git/roots.mjs';
-import { createReaper, removeWorktree } from '../git/worktree.mjs';
+import { createReaper, fetchBranches, listBranches, removeWorktree } from '../git/worktree.mjs';
 import { createPtyPool } from '../claude/pty.mjs';
 import { createPool, stopManager, wakeManager } from '../model/hiring.mjs';
 import { createPreviews } from '../model/preview.mjs';
 import { findEditor, openFolder } from '../model/open.mjs';
 import { pickFolder } from '../model/pick.mjs';
+import { createTickets } from '../model/tickets.mjs';
+import { createAttachments } from '../model/attachments.mjs';
 import { isShellId, resolveShell, shellId } from '../model/shell.mjs';
 import { environmentReport, sanitizedEnv } from '../claude/session.mjs';
 import {
@@ -74,6 +77,8 @@ const PID_FILE = path.join(HOME, 'daemon.pid');
 const TICK_MS = 1_000;
 /** Procedures go into every agent's system prompt: refused past this, never cut. */
 const RULES_MAX = 100_000;
+/** The throwaway branch of a warm spare (see `createPool`): `village/spare-workspace-1a2b3c`. */
+const SPARE_BRANCH = /^village\/spare-workspace-[0-9a-f]{6}$/;
 
 function isAlive(pid) {
 	try {
@@ -171,16 +176,26 @@ export async function start({ port = DEFAULT_PORT, sinceMs } = {}) {
 		onChange: (p) => http.broadcast('preview', p),
 	});
 
+	// The user's tickets, from Azure DevOps or Jira: fetched only when asked.
+	const tickets = createTickets();
+
+	// Files attached to a mission, staged until it is launched; a day-old one
+	// that never was is swept.
+	const stash = createAttachments();
+	stash.sweep();
+	setInterval(() => stash.sweep(), 3600_000).unref();
+
 	const http = createServer({
 		port,
 		getWorld: () => world,
 		getBacklog: () => backlog(world),
 		onMessage: (msg) =>
 			handleMessage(msg, {
-				db, root, ptys, pool, reaper, previews, port, relay,
+				db, root, ptys, pool, reaper, previews, port, relay, tickets, stash,
 				getWorld: () => world,
 				onStopRequest: () => shutdown().finally(() => process.exit(0)),
 			}),
+		onUpload: (name, buffer) => stash.stage(name, buffer),
 	});
 
 	await http.listen();
@@ -330,7 +345,7 @@ function fireAlerts(world, alerted, http) {
 	for (const h of [...alerted.keys()]) if (!live.has(h)) alerted.delete(h);
 }
 
-async function handleMessage(msg, { db, root, ptys, pool, reaper, previews, port, relay, getWorld, onStopRequest }) {
+async function handleMessage(msg, { db, root, ptys, pool, reaper, previews, port, relay, tickets, stash, getWorld, onStopRequest }) {
 	const societyOf = (id) => db.society(id);
 	const projectOf = (id) => db.project(id);
 	const log = (m) => process.stdout.write(`${m}\n`);
@@ -476,12 +491,25 @@ async function handleMessage(msg, { db, root, ptys, pool, reaper, previews, port
 					society: societyOf(msg.societyId),
 					projectIds: msg.projectIds,
 					mission: msg.mission,
+					title: msg.title,
+					branch: msg.branch,
+					attachments: msg.attachments,
+					stash,
 					agents: msg.agents,
 					skills: msg.skills,
 					root,
 					port,
 					log,
 				});
+
+			case 'mission:rename': {
+				const mission = db.mission(msg.missionId);
+				if (!mission) return { ok: false, error: 'mission inconnue' };
+				const title = String(msg.title ?? '').replace(/\s+/g, ' ').trim();
+				if (title.length > TITLE_MAX) return { ok: false, error: `titre trop long (${TITLE_MAX} caractères max)` };
+				db.setMissionTitle(mission.id, title);
+				return { ok: true, title };
+			}
 
 			// ------------------------------------------ devs, from the page
 			case 'dev:hire':
@@ -817,6 +845,59 @@ async function handleMessage(msg, { db, root, ptys, pool, reaper, previews, port
 					if (r.ok) for (const id of r.removed) relay?.forget(id);
 					return r;
 				}
+
+			// --------------------------------------------------------- tickets
+			case 'branches:list': {
+				/*
+				 * The branches a mission could start on, across the projects it
+				 * will span. One name per row, with the projects that have it:
+				 * the mission puts every project on that one name, and creates it
+				 * from the base where a project does not have it yet.
+				 */
+				const ids = [...new Set((msg.projectIds ?? []).map(String))];
+				const projects = ids.map((id) => projectOf(id)).filter(Boolean);
+				if (!projects.length) return { ok: false, error: 'choisis au moins un projet' };
+				const errors = [];
+				if (msg.fetch) {
+					const fetched = await Promise.all(projects.map((p) => fetchBranches(p.repoPath)));
+					fetched.forEach((r, i) => !r.ok && errors.push(`${projects[i].name} : ${r.error}`));
+				}
+				const lists = await Promise.all(projects.map((p) => listBranches(p.repoPath)));
+				const byName = new Map();
+				lists.forEach((r, i) => {
+					if (!r.ok) return errors.push(`${projects[i].name} : ${r.error}`);
+					const p = projects[i];
+					for (const b of r.branches) {
+						// The base branch is where missions start, not one to take over;
+						// a pool spare's branch is a placeholder nobody chose.
+						if (b.name === p.defaultBranch || SPARE_BRANCH.test(b.name)) continue;
+						const row = byName.get(b.name) ?? { name: b.name, date: 0, subject: '', projects: [], inUse: [] };
+						row.projects.push({ id: p.id, name: p.name, local: b.local, remote: b.remote });
+						if (b.inUse) row.inUse.push({ project: p.name, path: b.inUse });
+						if (b.date > row.date) {
+							row.date = b.date;
+							row.subject = b.subject;
+						}
+						byName.set(b.name, row);
+					}
+				});
+				const branches = [...byName.values()].sort((a, b) => b.date - a.date).slice(0, 500);
+				return { ok: true, branches, errors };
+			}
+
+			case 'attachment:discard':
+				return stash?.discard(msg.id) ?? { ok: false, error: 'pièces jointes indisponibles' };
+
+			case 'tickets:status':
+				return tickets?.status() ?? { ok: false, error: 'tickets indisponibles' };
+			case 'tickets:connect':
+				return (await tickets?.connect(msg)) ?? { ok: false, error: 'tickets indisponibles' };
+			case 'tickets:disconnect':
+				return tickets?.disconnect() ?? { ok: false, error: 'tickets indisponibles' };
+			case 'tickets:detail':
+				return (await tickets?.detail(msg.ref)) ?? { ok: false, error: 'tickets indisponibles' };
+			case 'tickets:list':
+				return (await tickets?.list()) ?? { ok: false, error: 'tickets indisponibles' };
 
 			case 'pty:input':
 				return { ok: ptys.write(msg.managerId, msg.data) };
