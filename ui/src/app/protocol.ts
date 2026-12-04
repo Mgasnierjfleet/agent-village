@@ -232,6 +232,11 @@ export type OutboundMessage =
   | { type: 'manager:changes'; managerId: string }
   | { type: 'manager:tree'; managerId: string }
   | { type: 'manager:fileDiff'; managerId: string; path: string }
+  | { type: 'delivery:status'; managerId: string }
+  | { type: 'delivery:proposeCommit'; managerId: string }
+  | { type: 'delivery:commit'; managerId: string; key: string; title: string; body?: string }
+  | { type: 'delivery:proposePr'; managerId: string; key: string }
+  | { type: 'delivery:createPr'; managerId: string; key: string; title: string; body: string }
   | { type: 'manager:dismiss'; managerId: string; force?: boolean; withDevs?: boolean }
   | { type: 'mission:rename'; missionId: string; title: string }
   | { type: 'attachment:discard'; id: string }
@@ -430,6 +435,70 @@ export interface TreeFile {
   status?: ChangeStatus;
   insertions?: number | null;
   deletions?: number | null;
+}
+
+/** An open pull request of a branch, as `gh pr view` gives it. */
+export interface PullRequestRef {
+  number: number;
+  url: string;
+  state: string;
+  title: string;
+}
+
+/** One project a member delivers (src/model/delivery.mjs). */
+export interface DeliveryProject {
+  key: string;
+  folder: string;
+  name: string;
+  base: string;
+  branch: string;
+  /** Files a commit would take now. */
+  pending: string[];
+  /** Commits on the branch that the base does not have. */
+  ahead: number;
+  pr: PullRequestRef | null;
+  missing?: boolean;
+}
+
+export interface DeliveryStatusReply extends Reply {
+  projects?: DeliveryProject[];
+}
+
+export interface CommitProposal {
+  key: string;
+  name: string;
+  folder: string;
+  files: string[];
+  stat: string;
+  title: string;
+  body: string;
+  /** Set when Claude could not propose and the title is a default. */
+  warning: string;
+}
+
+export interface CommitProposalReply extends Reply {
+  proposals?: CommitProposal[];
+}
+
+export interface CommitReply extends Reply {
+  key?: string;
+  sha?: string;
+}
+
+export interface PrProposalReply extends Reply {
+  key?: string;
+  name?: string;
+  branch?: string;
+  base?: string;
+  title?: string;
+  body?: string;
+  pr?: PullRequestRef | null;
+}
+
+export interface PrCreateReply extends Reply {
+  key?: string;
+  url?: string;
+  updated?: boolean;
 }
 
 export interface TreeReply extends Reply {

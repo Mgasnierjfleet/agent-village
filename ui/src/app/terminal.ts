@@ -30,6 +30,7 @@ import { FitAddon } from '@xterm/addon-fit';
 import { Terminal } from '@xterm/xterm';
 import { IconComponent } from './icon';
 import { DiffModalComponent } from './diff-modal';
+import { DeliveryModalComponent } from './delivery-modal';
 import { ManagerAgentsComponent } from './manager-agents';
 import { OpenFolderComponent } from './open-folder';
 import { PreviewComponent } from './preview';
@@ -48,7 +49,7 @@ const THEME = {
 @Component({
   selector: 'app-terminal',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [DiffModalComponent, IconComponent, ManagerAgentsComponent, OpenFolderComponent, PreviewComponent],
+  imports: [DiffModalComponent, DeliveryModalComponent, IconComponent, ManagerAgentsComponent, OpenFolderComponent, PreviewComponent],
   host: {
     class: 'term-panel',
     '[hidden]': '!current()',
@@ -140,7 +141,10 @@ const THEME = {
     </footer>
 
     @if (showDiff() && current()) {
-      <app-diff-modal [managerId]="current()!" (close)="showDiff.set(false)" />
+      <app-diff-modal [managerId]="current()!" (close)="showDiff.set(false)" (finish)="deliver()" />
+    }
+    @if (showDelivery() && current()) {
+      <app-delivery-modal [managerId]="current()!" (close)="showDelivery.set(false)" />
     }
   `,
 })
@@ -205,6 +209,8 @@ export class TerminalComponent implements AfterViewInit, OnDestroy {
   readonly live = signal(false);
   /** The full-screen diff explorer, opened by the button in the header. */
   readonly showDiff = signal(false);
+  /** Commit then pull request, opened from the diff explorer. */
+  readonly showDelivery = signal(false);
   readonly showAgents = signal(false);
 
   private term: Terminal | null = null;
@@ -253,6 +259,8 @@ export class TerminalComponent implements AfterViewInit, OnDestroy {
   }
 
   async open(manager: Manager, societyName = ''): Promise<void> {
+    // A delivery belongs to the member it was opened for.
+    if (this.current() !== manager.id) this.showDelivery.set(false);
     this.current.set(manager.id);
     this.title.set(manager.mission ?? manager.title ?? manager.id);
     this.societyName.set(societyName);
@@ -306,6 +314,7 @@ export class TerminalComponent implements AfterViewInit, OnDestroy {
   close(): void {
     this.current.set(null);
     this.showDiff.set(false);
+    this.showDelivery.set(false);
   }
 
   private refit(): void {
@@ -330,6 +339,11 @@ export class TerminalComponent implements AfterViewInit, OnDestroy {
   /** The explorer owns the reading; this only opens it. */
   openDiff(): void {
     if (this.current()) this.showDiff.set(true);
+  }
+
+  deliver(): void {
+    this.showDiff.set(false);
+    if (this.current()) this.showDelivery.set(true);
   }
 
   toggleAgents(): void {

@@ -72,6 +72,9 @@ import {
 	removeFromWorktree as removeSkillFromWorktree,
 } from '../model/skills.mjs';
 
+import { seedBuiltins } from '../model/builtins.mjs';
+import { deliveryStatus, proposeCommit, commitProject, proposePr, createPr } from '../model/delivery.mjs';
+
 export const DEFAULT_PORT = 7787;
 const PID_FILE = path.join(HOME, 'daemon.pid');
 const TICK_MS = 1_000;
@@ -117,6 +120,8 @@ export async function start({ port = DEFAULT_PORT, sinceMs } = {}) {
 	if (!budget.ok) throw new Error(budget.message);
 
 	const db = openDb();
+	// The village's own procedures, put in the library once (builtins.mjs).
+	seedBuiltins(db);
 
 	/** sessionId → blocker label observed on the terminal stream. */
 	const ptyBlocks = new Map();
@@ -849,6 +854,40 @@ async function handleMessage(msg, { db, root, ptys, pool, reaper, previews, port
 				const ctx = worktreeOf(msg.managerId);
 				if (!ctx.ok) return ctx;
 				return await memberFileDiff(db, ctx.m, msg.path);
+			}
+
+			/*
+			 * Delivery (model/delivery.mjs): Claude proposes, the user validates,
+			 * and only then does anything get committed, pushed or opened.
+			 */
+			case 'delivery:status': {
+				const ctx = worktreeOf(msg.managerId);
+				if (!ctx.ok) return ctx;
+				return await deliveryStatus(db, ctx.m);
+			}
+			case 'delivery:proposeCommit': {
+				const ctx = worktreeOf(msg.managerId);
+				if (!ctx.ok) return ctx;
+				return await proposeCommit(db, ctx.m);
+			}
+			case 'delivery:commit': {
+				const ctx = worktreeOf(msg.managerId);
+				if (!ctx.ok) return ctx;
+				const r = await commitProject(db, ctx.m, { key: msg.key, title: msg.title, body: msg.body });
+				if (r.ok) log(`commit ${r.sha} : ${String(msg.title ?? '').slice(0, 60)}`);
+				return r;
+			}
+			case 'delivery:proposePr': {
+				const ctx = worktreeOf(msg.managerId);
+				if (!ctx.ok) return ctx;
+				return await proposePr(db, ctx.m, { key: msg.key });
+			}
+			case 'delivery:createPr': {
+				const ctx = worktreeOf(msg.managerId);
+				if (!ctx.ok) return ctx;
+				const r = await createPr(db, ctx.m, { key: msg.key, title: msg.title, body: msg.body });
+				if (r.ok) log(`PR ${r.updated ? 'mise à jour' : 'créée'} : ${r.url}`);
+				return r;
 			}
 
 			case 'manager:dismiss':

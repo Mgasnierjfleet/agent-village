@@ -161,6 +161,12 @@ CREATE TABLE IF NOT EXISTS project_procedures (
   procedure_id  TEXT NOT NULL REFERENCES procedures(id) ON DELETE CASCADE,
   PRIMARY KEY (project_id, procedure_id)
 );
+
+/* Small facts the daemon keeps about itself, e.g. which built-ins it seeded. */
+CREATE TABLE IF NOT EXISTS meta (
+  key    TEXT PRIMARY KEY,
+  value  TEXT NOT NULL DEFAULT ''
+);
 `;
 
 const newId = () => crypto.randomBytes(6).toString('hex');
@@ -372,6 +378,27 @@ export function openDb(file = path.join(HOME, 'village.db')) {
 		removeProcedure(id) {
 			db.prepare('DELETE FROM procedures WHERE id = ?').run(id);
 			flush();
+		},
+		/**
+		 * Put a built-in procedure in the library, once.
+		 *
+		 * Once, not every start: the user may edit it or delete it, and a
+		 * deleted built-in coming back at the next restart would be a bug.
+		 */
+		seedProcedure({ id, name, description = '', body = '' }) {
+			const key = `seeded:procedure:${id}`;
+			if (db.prepare('SELECT 1 FROM meta WHERE key = ?').get(key)) return false;
+			const now = Date.now();
+			// A procedure of the user's already has this name: theirs wins.
+			const clash = db.prepare('SELECT 1 FROM procedures WHERE name = ? COLLATE NOCASE').get(String(name));
+			if (!clash) {
+				db.prepare(
+					'INSERT OR IGNORE INTO procedures (id, name, description, body, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)',
+				).run(id, String(name), String(description), String(body), now, now);
+			}
+			db.prepare('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)').run(key, String(now));
+			flush();
+			return true;
 		},
 		societyProcedures: (societyId) => chosenProcedures('society_procedures', 'society_id', societyId),
 		setSocietyProcedures: (societyId, ids) => replaceProcedures('society_procedures', 'society_id', societyId, ids),

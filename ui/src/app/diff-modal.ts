@@ -58,6 +58,16 @@ const STATUS_LABEL: Record<string, string> = {
       <span class="dm-title">Modifications</span>
       <span class="dm-branch">{{ branch() }}</span>
       <span class="dm-sum">{{ summary() }}</span>
+      <!-- The review is done: on to the commit, then the pull request. -->
+      <button
+        class="dm-finish"
+        type="button"
+        title="Proposer le commit puis la PR"
+        [disabled]="loading() || !!error()"
+        (click)="finish.emit()"
+      >
+        ✓ J’ai fini, ça me convient
+      </button>
       <button class="dm-close" type="button" title="fermer" (click)="close.emit()">×</button>
     </header>
 
@@ -139,6 +149,8 @@ const STATUS_LABEL: Record<string, string> = {
 export class DiffModalComponent implements OnInit {
   readonly managerId = input.required<string>();
   readonly close = output<void>();
+  /** The user approved what they read: the delivery takes over. */
+  readonly finish = output<void>();
 
   private readonly village = inject(VillageService);
 

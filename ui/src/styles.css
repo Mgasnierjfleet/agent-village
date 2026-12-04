@@ -2857,3 +2857,180 @@ app-root {
 .so-extra summary:hover { color: var(--txt); }
 .so-extra .so-rules-bar { justify-content: flex-start; }
 .so-extra .so-rules-bar .so-meta { margin-left: auto; }
+
+/* ------------------------------------------------------------- delivery
+ *
+ * « J’ai fini » in the diff explorer opens this: the commit proposed by
+ * Claude, then the pull request written with uhike-pr-writer, each validated.
+ */
+.dm-finish {
+	background: #2f9e6a;
+	border: 1px solid #2f9e6a;
+	color: #fff;
+	font: inherit;
+	font-size: 12px;
+	font-weight: 600;
+	padding: 5px 12px;
+	border-radius: 6px;
+	cursor: pointer;
+}
+.dm-finish:hover:not(:disabled) { filter: brightness(1.1); }
+.dm-finish:disabled { opacity: 0.45; cursor: default; }
+
+.delivery-modal {
+	position: fixed;
+	inset: 0;
+	z-index: 90;
+	display: flex;
+	align-items: flex-start;
+	justify-content: center;
+	padding: 5vh 16px;
+	background: rgba(5, 8, 12, 0.72);
+	outline: none;
+	overflow: auto;
+}
+.dl-card {
+	width: min(860px, 100%);
+	background: var(--panel);
+	border: 1px solid var(--line);
+	border-radius: 10px;
+	box-shadow: 0 20px 60px rgba(0, 0, 0, 0.5);
+	display: flex;
+	flex-direction: column;
+}
+.dl-head {
+	display: flex;
+	align-items: center;
+	gap: 14px;
+	padding: 11px 16px;
+	border-bottom: 1px solid var(--line);
+	background: var(--panel-2);
+	border-radius: 10px 10px 0 0;
+}
+.dl-title { font-size: 14px; font-weight: 650; }
+.dl-steps { display: flex; gap: 6px; list-style: none; margin: 0 auto 0 0; padding: 0; }
+.dl-steps li {
+	font-size: 11.5px;
+	color: var(--dim);
+	padding: 2px 9px;
+	border: 1px solid var(--line);
+	border-radius: 999px;
+}
+.dl-steps li.on { color: var(--txt); border-color: var(--c); }
+.dl-steps li.done { color: #4ec98a; border-color: rgba(78, 201, 138, 0.5); }
+
+.dl-body { padding: 16px; display: flex; flex-direction: column; gap: 14px; }
+.dl-lead { margin: 0; color: var(--dim); font-size: 13px; }
+.dl-note { margin: 0; color: var(--dim); font-size: 13px; }
+.dl-note.small { font-size: 11.5px; }
+.dl-note code, .dl-lead code { font-size: 11.5px; }
+.dl-wait { display: flex; align-items: center; gap: 8px; color: var(--dim); font-size: 13px; margin: 6px 0; }
+.dl-err { color: #f4685f; font-size: 12.5px; margin: 0; white-space: pre-wrap; }
+.dl-warn { color: var(--amber); font-size: 12px; margin: 0; }
+.dl-ok { color: #4ec98a; font-size: 12px; font-weight: 600; }
+.dl-ok.big { font-size: 13.5px; margin: 4px 0; }
+.dl-ok a { color: var(--c); word-break: break-all; }
+
+.dl-block {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+	padding: 12px;
+	border: 1px solid var(--line);
+	border-radius: 8px;
+	background: var(--bg);
+	position: relative;
+}
+.dl-block.done { border-color: rgba(78, 201, 138, 0.45); }
+.dl-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.dl-proj { font-weight: 650; font-size: 13px; }
+.dl-branch {
+	font-family: Cascadia Mono, Consolas, ui-monospace, monospace;
+	font-size: 11px;
+	color: var(--c);
+}
+.dl-files {
+	margin: 0;
+	padding: 6px 10px 6px 24px;
+	max-height: 160px;
+	overflow: auto;
+	font-family: Cascadia Mono, Consolas, ui-monospace, monospace;
+	font-size: 11.5px;
+	color: var(--dim);
+	background: var(--panel);
+	border-radius: 6px;
+}
+.dl-label { font-size: 11.5px; color: var(--dim); margin-top: 4px; }
+.dl-input, .dl-text {
+	width: 100%;
+	background: var(--panel);
+	border: 1px solid var(--line);
+	border-radius: 6px;
+	color: var(--txt);
+	font: inherit;
+	font-size: 13.5px;
+	padding: 8px 10px;
+}
+.dl-input { font-weight: 600; }
+.dl-input:focus, .dl-text:focus { outline: none; border-color: var(--c); }
+.dl-text { resize: vertical; font-size: 12.5px; line-height: 1.5; }
+.dl-md { font-family: Cascadia Mono, Consolas, ui-monospace, monospace; font-size: 12px; }
+.dl-count { align-self: flex-end; font-size: 10.5px; color: var(--dim); margin-top: -4px; }
+.dl-count.long { color: var(--amber); }
+
+.dl-actions { display: flex; justify-content: flex-end; gap: 8px; flex-wrap: wrap; }
+.dl-actions.inline { margin-top: 4px; }
+
+.dl-tabs { display: flex; gap: 2px; margin-top: 6px; border-bottom: 1px solid var(--line); }
+.dl-tabs button {
+	background: none;
+	border: 0;
+	border-bottom: 2px solid transparent;
+	color: var(--dim);
+	font: inherit;
+	font-size: 12.5px;
+	padding: 5px 12px;
+	cursor: pointer;
+}
+.dl-tabs button.on { color: var(--txt); border-bottom-color: var(--c); }
+
+/* The preview, read the way GitHub shows it. */
+.dl-gh {
+	border: 1px solid var(--line);
+	border-radius: 6px;
+	background: #0d1117;
+	max-height: 55vh;
+	overflow: auto;
+}
+.dl-gh-title {
+	padding: 10px 16px;
+	font-size: 17px;
+	font-weight: 600;
+	border-bottom: 1px solid var(--line);
+}
+.md { padding: 6px 16px 14px; font-size: 13.5px; line-height: 1.55; color: #e6edf3; }
+.md h1, .md h2, .md h3 { margin: 16px 0 8px; padding-bottom: 4px; border-bottom: 1px solid var(--line); font-weight: 600; }
+.md h1 { font-size: 20px; }
+.md h2 { font-size: 16px; }
+.md h3 { font-size: 14px; border-bottom: 0; }
+.md h4, .md h5, .md h6 { font-size: 13px; margin: 12px 0 6px; }
+.md p { margin: 8px 0; }
+.md ul, .md ol { margin: 6px 0; padding-left: 22px; }
+.md li { margin: 3px 0; }
+.md li.task { list-style: none; margin-left: -18px; }
+.md .md-box { color: var(--dim); }
+.md code {
+	font-family: Cascadia Mono, Consolas, ui-monospace, monospace;
+	font-size: 12px;
+	background: rgba(110, 118, 129, 0.25);
+	padding: 1px 5px;
+	border-radius: 4px;
+}
+.md pre { background: var(--panel-2); padding: 10px 12px; border-radius: 6px; overflow: auto; }
+.md pre code { background: none; padding: 0; }
+.md a { color: #4493f8; }
+.md table { border-collapse: collapse; margin: 8px 0; font-size: 12.5px; }
+.md th, .md td { border: 1px solid var(--line); padding: 5px 10px; text-align: left; }
+.md th { background: var(--panel-2); }
+.md blockquote { margin: 8px 0; padding: 0 12px; color: var(--dim); border-left: 3px solid var(--line); }
+.md hr { border: 0; border-top: 1px solid var(--line); margin: 14px 0; }

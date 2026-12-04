@@ -45,6 +45,8 @@ import { runInstall } from './hiring.mjs';
 import { installInto } from './agents.mjs';
 import { installInto as installSkills } from './skills.mjs';
 import { ATTACHMENTS_FOLDER, ATTACHMENTS_PER_MISSION, attachmentsBlock } from './attachments.mjs';
+import { DRILL_SKILL, autoBlock, autoProcedures, isTicketMission } from './builtins.mjs';
+import { listSkills } from './skills.mjs';
 
 const newId = () => crypto.randomBytes(6).toString('hex');
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -276,25 +278,41 @@ export function roleArgs(db, member, { port } = {}) {
 	const mission = db.mission(member.missionId);
 	if (!mission) return [];
 	const society = withProcedures(db, db.society(mission.societyId), 'society');
+	const projects = missionProjectsDetailed(db, mission);
+	// The village's own procedures (builtins.mjs), unless already ticked.
+	const ticked = (list) => new Set(list.flatMap((e) => (e?.procedures ?? []).map((p) => p.id)));
 	if (mission.legacy) {
-		const prompt = legacyPrompt({ society, projects: missionProjectsDetailed(db, mission) });
+		const auto = autoBlock(autoProcedures(db, mission, { role: 'manager', already: ticked([society, ...projects]) }));
+		const prompt = [legacyPrompt({ society, projects }), auto.trim()].filter(Boolean).join('\n\n');
 		return prompt ? ['--append-system-prompt', prompt] : [];
 	}
 	if (member.role === 'dev') {
 		const project = withProcedures(db, db.project(member.projectId), 'project');
 		const mp = db.missionProjects(mission.id).find((x) => x.projectId === member.projectId);
 		if (!project || !mp) return [];
-		return ['--append-system-prompt', devPrompt({ mission, project, folder: mp.folder, society })];
+		const auto = autoBlock(autoProcedures(db, mission, { role: 'dev', already: ticked([society, project]) }));
+		return ['--append-system-prompt', devPrompt({ mission, project, folder: mp.folder, society }) + auto];
 	}
 	const config = writeMcpConfig(mission, { port });
+	const auto = autoBlock(autoProcedures(db, mission, { role: 'manager', already: ticked([society, ...projects]) }));
 	return [
 		'--mcp-config',
 		config,
 		'--allowedTools',
 		`mcp__${MCP_NAME}`,
 		'--append-system-prompt',
-		managerPrompt({ mission, society, projects: missionProjectsDetailed(db, mission) }),
+		managerPrompt({ mission, society, projects }) + auto,
 	];
+}
+
+/**
+ * The skills a manager is hired with. A mission from a ticket also gets
+ * drill-me, when the library has it: its procedure may call for an interview.
+ */
+export function managerSkills(skills, brief, available = () => listSkills().map((s) => s.name)) {
+	const list = [...new Set((skills ?? []).map(String))];
+	if (!isTicketMission(brief) || list.includes(DRILL_SKILL)) return list;
+	return available().includes(DRILL_SKILL) ? [...list, DRILL_SKILL] : list;
 }
 
 // --------------------------------------------------------------- workspaces
@@ -507,7 +525,7 @@ export async function hireManager({
 			return;
 		}
 		writeMissionGuide(db, m);
-		equip(dir, { agents, skills }, log);
+		equip(dir, { agents, skills: managerSkills(skills, brief) }, log);
 		spawnMember({
 			db,
 			ptys,
