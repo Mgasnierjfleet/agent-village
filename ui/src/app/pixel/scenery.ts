@@ -50,6 +50,7 @@ const C = {
   concreteJoint: '#b7b0a2',
   kerb: '#8f897d',
   kerbBlocked: '#c98a1e',
+  kerbDone: '#3fae6e',
   terrazzo: '#e7e2d7',
   glassWall: '#9fd0f0',
   mullion: '#3d4452',
@@ -96,7 +97,7 @@ export function sceneryKey(map: MapLayout): string {
     map.width,
     map.height,
     map.districts.map((d) => [d.id, r(d), r(d.front), r(d.board), d.blocked, d.projects.map((o) => [o.id, r(o), o.color])]),
-    map.islands.map((o) => [o.id, r(o), o.blocked, o.desks.map((k) => `${k.key}@${k.x},${k.y},${k.color},${k.role}`)]),
+    map.islands.map((o) => [o.id, r(o), o.blocked, o.done, o.desks.map((k) => `${k.key}@${k.x},${k.y},${k.color},${k.role}`)]),
   ]);
 }
 
@@ -594,11 +595,13 @@ function island(p: Painter, o: Island): void {
       p.rect(a.x + 2 + tx * 16, a.y + 2 + ty * 16, tw, th, lit);
     }
   }
-  if (o.blocked) {
-    p.rect(a.x - 2, a.y - 2, a.w + 4, 2, C.kerbBlocked);
-    p.rect(a.x - 2, a.y + a.h, a.w + 4, 2, C.kerbBlocked);
-    p.rect(a.x - 2, a.y, 2, a.h, C.kerbBlocked);
-    p.rect(a.x + a.w, a.y, 2, a.h, C.kerbBlocked);
+  // Amber when someone needs you, green when the whole mission is done.
+  const kerb = o.blocked ? C.kerbBlocked : o.done ? C.kerbDone : null;
+  if (kerb) {
+    p.rect(a.x - 2, a.y - 2, a.w + 4, 2, kerb);
+    p.rect(a.x - 2, a.y + a.h, a.w + 4, 2, kerb);
+    p.rect(a.x - 2, a.y, 2, a.h, kerb);
+    p.rect(a.x + a.w, a.y, 2, a.h, kerb);
   }
   for (const k of o.desks) workstation(p, k.key, k.x, k.y, k.role === 'manager' && !k.color, k.color);
 }

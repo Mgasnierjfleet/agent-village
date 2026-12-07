@@ -76,6 +76,8 @@ export interface Manager {
   blocker: Blocker | null;
   /** The last turn has ended: what the relay tells the manager about. */
   turnEnded?: boolean;
+  /** Its whole mission has finished: every member done, nobody blocked. */
+  missionDone?: boolean;
   lastText?: string | null;
   color: string;
   /** False for sessions started outside the app: readable, not driveable. */

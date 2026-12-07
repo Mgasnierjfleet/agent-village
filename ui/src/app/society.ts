@@ -41,6 +41,8 @@ interface Worktree {
   managers: Manager[];
   agentCount: number;
   blocked: boolean;
+  /** The whole mission has finished: the user's turn. */
+  done: boolean;
 }
 
 /** A manager has no name of its own; it is known by what it was asked to do. */
@@ -141,8 +143,11 @@ export function subagentAsRenderable(a: Subagent): Renderable {
 
     <div class="ls-missions">
       @for (w of worktrees(); track w.key) {
-        <article class="ls-mission" [class.has-blocked]="w.blocked">
+        <article class="ls-mission" [class.has-blocked]="w.blocked" [class.is-done]="w.done && !w.blocked">
           <header>
+            @if (w.done && !w.blocked) {
+              <span class="mission-done-badge" title="Tout le monde a fini : à toi de relire et de livrer">✓ Fini · à toi</span>
+            }
             <h3 [title]="w.title">{{ w.title || 'Mission sans titre' }}</h3>
             <span class="ls-branch" [title]="w.path ?? ''"><app-icon name="branch" [size]="12" />{{ w.branch }}</span>
           </header>
@@ -239,12 +244,14 @@ export class SocietyComponent {
           managers: [],
           agentCount: 0,
           blocked: false,
+          done: false,
         };
         groups.set(key, g);
       }
       g.managers.push(m);
       g.agentCount += 1 + m.subagents.length;
       g.blocked ||= Boolean(m.blocker) || m.subagents.some((a) => a.blocker);
+      g.done ||= Boolean(m.missionDone);
     }
 
     return [...groups.values()];

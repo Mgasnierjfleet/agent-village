@@ -236,12 +236,48 @@ export function buildWorld({
 		});
 	}
 
-	for (const s of societies) s.managers.sort((a, b) => a.ageMs - b.ageMs || a.id.localeCompare(b.id));
+	for (const s of societies) {
+		s.managers.sort((a, b) => a.ageMs - b.ageMs || a.id.localeCompare(b.id));
+		markMissionsDone(s.managers);
+	}
 	// A society you added stays on screen with no managers: that is where the
 	// hire button lives, and an empty one is an invitation, not a defect.
 	societies.sort((a, b) => a.name.localeCompare(b.name));
 
 	return { now, societies, counts: countStates(societies) };
+}
+
+/** States in which a member is still doing something, or cannot be read. */
+const NOT_DONE_STATES = new Set(['working', 'blocked', 'preparing', 'crashed', 'orphan']);
+
+/**
+ * Has a mission finished, and is it the user's turn?
+ *
+ * Every member's last turn has ended, nobody is blocked, nobody is stopped,
+ * and — when a manager coordinates — the manager ended AFTER its last dev.
+ * That last condition covers the relay window: a dev that just finished has
+ * not been reported yet, so the manager still has something to do.
+ *
+ * Sets `missionDone` on every member, so each view can read it off any one.
+ */
+export function markMissionsDone(members) {
+	const byMission = new Map();
+	for (const m of members) {
+		m.missionDone = false;
+		if (!m.missionId) continue;
+		const list = byMission.get(m.missionId) ?? [];
+		list.push(m);
+		byMission.set(m.missionId, list);
+	}
+	const at = (m) => (m.lastAt ? Date.parse(m.lastAt) || 0 : 0);
+	for (const list of byMission.values()) {
+		const settled = list.every((m) => m.turnEnded && !m.blocker && !NOT_DONE_STATES.has(m.state));
+		if (!settled) continue;
+		const lead = list.find((m) => m.role === 'manager' && !m.projectId);
+		const devs = list.filter((m) => m !== lead);
+		if (lead && devs.length && at(lead) < Math.max(...devs.map(at))) continue;
+		for (const m of list) m.missionDone = true;
+	}
 }
 
 /** The persisted half of a member: who it is, where, in which mission. */

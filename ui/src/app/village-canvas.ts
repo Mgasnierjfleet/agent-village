@@ -134,6 +134,7 @@ const WHEEL_STEP = 1.0015;
             <span><i data-state="working"></i>au travail</span>
             <span><i data-state="blocked"></i>bloqué</span>
             <span><i data-state="done"></i>terminé</span>
+            <span><i data-state="mission-done"></i>mission finie</span>
             <span><i data-state="orphan"></i>arrêté</span>
           </p>
         </div>
@@ -502,11 +503,13 @@ export class VillageCanvasComponent implements AfterViewInit, OnDestroy {
     }
     for (const island of map.islands) {
       // The mission, above its table, readable from any zoom.
-      this.text({ x: island.x + island.w / 2, y: island.y + 9 }, clip(island.name, 44), {
+      // A finished mission says so in its title: the user's turn.
+      const done = island.done && !island.blocked;
+      this.text({ x: island.x + island.w / 2, y: island.y + 9 }, done ? `✓ Fini · ${clip(island.name, 38)}` : clip(island.name, 44), {
         size: near ? 13 : 11,
         weight: '700',
-        color: island.blocked ? '#f5a524' : '#f3ead8',
-        plate: 'rgba(20,24,32,0.78)',
+        color: island.blocked ? '#f5a524' : done ? '#0d2a19' : '#f3ead8',
+        plate: done ? '#4ec98a' : 'rgba(20,24,32,0.78)',
       });
       if (!near) continue;
       for (const desk of island.desks) {

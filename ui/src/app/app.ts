@@ -321,6 +321,27 @@ export class App {
     });
     this.village.alert$.pipe(takeUntilDestroyed()).subscribe((a) => this.notify.notify(a));
 
+    /*
+     * A mission that just finished: one notification, on the transition only.
+     * The first world seen is the baseline — a mission already done when the
+     * page opened is not news.
+     */
+    let doneBefore: Set<string> | null = null;
+    effect(() => {
+      const done = new Map<string, string>();
+      for (const s of this.societies()) {
+        for (const m of s.managers) {
+          if (!m.missionDone || !m.missionId) continue;
+          const mission = s.missions?.find((x) => x.id === m.missionId);
+          done.set(m.missionId, mission?.title || m.mission || 'Mission');
+        }
+      }
+      if (doneBefore && this.village.link() === 'online') {
+        for (const [id, title] of done) if (!doneBefore.has(id)) this.notify.missionDone(id, title);
+      }
+      if (this.village.link() === 'online') doneBefore = new Set(done.keys());
+    });
+
     // What piled up while no page was open: one summary, not a burst of stale
     // notifications.
     this.village.backlog$.pipe(takeUntilDestroyed()).subscribe((waiting) => {

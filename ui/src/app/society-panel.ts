@@ -294,7 +294,10 @@ type SelectionTarget = string;
           }
 
           @for (m of society().missions; track m.id) {
-            <article class="so-card so-mission">
+            <article class="so-card so-mission" [class.is-done]="missionDone(m)">
+              @if (missionDone(m)) {
+                <span class="mission-done-badge" title="Tout le monde a fini : à toi de relire et de livrer">✓ Fini · à toi</span>
+              }
               @if (renamingMission() === m.id) {
                 <input
                   #missionName
@@ -1026,6 +1029,11 @@ export class SocietyPanelComponent {
 
   toggleMenu(id: string): void {
     this.menuFor.set(this.menuFor() === id ? null : id);
+  }
+
+  /** Every member of the mission has finished, nobody is blocked: the user's turn. */
+  missionDone(m: Mission): boolean {
+    return this.membersOf(m).some((mem) => mem.missionDone && !mem.blocker);
   }
 
   stateLabel(state: string): string {

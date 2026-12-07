@@ -126,6 +126,8 @@ export interface Island {
   desks: DeskSpot[];
   agents: AgentSpot[];
   blocked: boolean;
+  /** The mission has finished: its whole team is done, the user's turn. */
+  done: boolean;
 }
 
 /** A society's floor. */
@@ -312,6 +314,7 @@ export function layout(societies: Society[]): MapLayout {
             desks: [],
             agents: [],
             blocked: false,
+            done: team.members.some((m) => m.missionDone),
           };
           team.members.forEach((member, si) => {
             const col = si % SEATS_PER_ROW;
