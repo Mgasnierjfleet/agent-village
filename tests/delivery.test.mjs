@@ -184,3 +184,19 @@ test('extractJson finds the object in a chatty answer', () => {
 	assert.deepEqual(extractJson('ok {"title":"a"} voilà'), { title: 'a' });
 	assert.equal(extractJson('rien'), null);
 });
+
+test('le ticket Azure d’une mission devient AB#<id> dans le prompt de PR', async () => {
+	const { ticketOf, prPrompt } = await import('../src/model/delivery.mjs');
+	const brief = '#8119 — [uDrive] Afficher le no du Travel Plan\n\nTicket : https://dev.azure.com/uhike/The%20Office/_workitems/edit/8119\nIssue · Active';
+	assert.deepEqual(ticketOf(brief), { ref: 'AB#8119', id: '8119', url: 'https://dev.azure.com/uhike/The%20Office/_workitems/edit/8119', provider: 'azure' });
+	const p = prPrompt({ skillDir: '/s', branch: 'village/8119-udrive', base: 'main', mission: 'm', brief });
+	assert.match(p, /Ticket de la mission : AB#8119/);
+	assert.match(p, /première ligne de la description est `AB#8119`/);
+});
+
+test('un ticket Jira garde sa clé ; une mission sans ticket n’en parle pas', async () => {
+	const { ticketOf, prPrompt } = await import('../src/model/delivery.mjs');
+	assert.equal(ticketOf('APP-12 — Login\n\nTicket : https://x.atlassian.net/browse/APP-12').ref, 'APP-12');
+	assert.equal(ticketOf('Ajoute un bouton'), null);
+	assert.doesNotMatch(prPrompt({ skillDir: '/s', branch: 'b', base: 'main', mission: 'm', brief: 'Ajoute un bouton' }), /Ticket de la mission/);
+});

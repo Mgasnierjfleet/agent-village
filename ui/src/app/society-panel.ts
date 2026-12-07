@@ -315,6 +315,7 @@ type SelectionTarget = string;
               }
               <p class="so-meta">
                 <span class="so-mono">{{ m.branch }}</span>
+                <app-open-folder class="so-mission-open" [missionId]="m.id" [path]="m.dir" />
                 @if (ticketUrl(m); as url) {
                   <a class="so-ticket-open small" [href]="url" target="_blank" rel="noopener" title="Ouvrir le ticket de cette mission">
                     <app-icon name="ticket" [size]="12" /> Ticket

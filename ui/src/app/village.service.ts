@@ -11,6 +11,7 @@ import { Subject } from 'rxjs';
 import type {
   AlertEvent,
   BacklogEvent,
+  EditorInfo,
   OutboundMessage,
   Preview,
   PtyEvent,
@@ -66,7 +67,7 @@ export class VillageService {
    * button that offers VS Code on a machine without it is a button that only
    * fails, so the answer is fetched rather than assumed.
    */
-  readonly tools = signal<{ editor: string | null }>({ editor: null });
+  readonly tools = signal<{ editor: string | null; editors: EditorInfo[] }>({ editor: null, editors: [] });
 
   /** Transient streams: they are events, not state, so they are not signals. */
   readonly pty$ = new Subject<PtyEvent>();
@@ -98,8 +99,8 @@ export class VillageService {
      * happened to it. One list at startup is what makes the map true.
      */
     void this.loadPreviews();
-    void this.send<Reply & { editor?: string | null }>({ type: 'open:tools' }).then((r) => {
-      if (r.ok) this.tools.set({ editor: r.editor ?? null });
+    void this.send<Reply & { editor?: string | null; editors?: EditorInfo[] }>({ type: 'open:tools' }).then((r) => {
+      if (r.ok) this.tools.set({ editor: r.editor ?? null, editors: r.editors ?? [] });
     });
   }
 

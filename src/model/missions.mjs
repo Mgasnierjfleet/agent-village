@@ -42,6 +42,7 @@ import {
 } from '../git/worktree.mjs';
 import { newSessionId, buildArgs, resolveClaudeBin, sanitizedEnv } from '../claude/session.mjs';
 import { runInstall } from './hiring.mjs';
+import { copyLocalConfig } from './preview.mjs';
 import { installInto } from './agents.mjs';
 import { installInto as installSkills } from './skills.mjs';
 import { ATTACHMENTS_FOLDER, ATTACHMENTS_PER_MISSION, attachmentsBlock } from './attachments.mjs';
@@ -227,6 +228,33 @@ export function missionProjectsDetailed(db, mission) {
 		.filter(Boolean);
 }
 
+/**
+ * Bring the git-ignored local config (`.env.local`, `local.settings.json`…)
+ * from each project's main checkout into the mission's worktrees.
+ *
+ * A worktree is a fresh checkout, so those files are missing, and a project
+ * started there by hand runs with the wrong settings — an Expo app looking for
+ * a development build that is not installed. Called whenever a workspace is
+ * created, opened or woken, and once at startup for the existing ones. Never
+ * overwrites a file already there: a change made in the worktree is kept.
+ */
+export function syncLocalConfig(db, mission) {
+	if (!mission) return [];
+	const copied = [];
+	const done = new Set();
+	const sync = (repoPath, dir) => {
+		if (!repoPath || !dir || done.has(dir)) return;
+		done.add(dir);
+		for (const rel of copyLocalConfig(repoPath, dir)) copied.push(path.join(dir, rel));
+	};
+	for (const p of missionProjectsDetailed(db, mission)) sync(p.repoPath, p.worktreePath);
+	// A legacy mission's member codes in its own worktree of one project.
+	for (const m of db.membersOf(mission.id)) {
+		if (m.projectId) sync(db.project(m.projectId)?.repoPath, m.worktreePath);
+	}
+	return copied;
+}
+
 /** Rewrite the mission's CLAUDE.md. Legacy missions have none of their own. */
 export function writeMissionGuide(db, mission) {
 	if (!mission || mission.legacy) return;
@@ -372,6 +400,7 @@ export async function placeProject({ db, pool, mission, project, folder, root, l
 	}
 
 	db.addMissionProject({ missionId: mission.id, projectId: project.id, folder, worktreePath: dest });
+	copyLocalConfig(project.repoPath, dest);
 	void Promise.resolve(pool?.replenish([project])).catch(() => {});
 	return { ...placed, folder };
 }

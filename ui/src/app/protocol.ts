@@ -259,7 +259,7 @@ export type OutboundMessage =
   | { type: 'preview:stop'; managerId?: string; projectId?: string }
   | { type: 'preview:status'; managerId?: string; projectId?: string }
   | { type: 'preview:list' }
-  | { type: 'open:path'; managerId?: string; projectId?: string; mode?: 'files' | 'editor' }
+  | { type: 'open:path'; managerId?: string; projectId?: string; missionId?: string; mode?: OpenMode }
   | { type: 'open:tools' }
   | { type: 'shell:open'; managerId: string }
   | { type: 'shell:close'; managerId: string }
@@ -581,4 +581,13 @@ export interface Preview {
 export interface PreviewReply extends Reply {
   preview?: Preview | null;
   already?: boolean;
+}
+
+/** Where a folder is opened: the file manager, or one of the editors found. */
+export type OpenMode = 'files' | 'editor' | 'vscode' | 'rider';
+
+/** An editor the daemon found on this machine. */
+export interface EditorInfo {
+  id: 'vscode' | 'rider';
+  name: string;
 }

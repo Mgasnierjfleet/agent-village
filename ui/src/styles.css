@@ -3053,3 +3053,9 @@ app-root {
 .ls-mission.is-done,
 .so-mission.is-done { border-color: rgba(78, 201, 138, 0.6); box-shadow: 0 0 0 3px rgba(78, 201, 138, 0.1); }
 [data-state='mission-done'] > i { background: var(--ok); box-shadow: 0 0 0 3px rgba(78, 201, 138, 0.25); }
+
+/* Open a mission's branch by hand: the Finder, VS Code, Rider. */
+.so-mission-open { margin-left: 4px; }
+.ls-mission > header .of { flex-wrap: wrap; }
+.of-btn[data-ide='vscode']:hover { border-color: #3b9ff0; }
+.of-btn[data-ide='rider']:hover { border-color: #e2589b; }

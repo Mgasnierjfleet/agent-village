@@ -541,3 +541,33 @@ test('la config locale ignorée par git est recopiée dans un worktree, sans éc
 	assert.equal(fs.readFileSync(path.join(wt, '.env.local'), 'utf8'), 'MINE');
 	assert.equal(copyLocalConfig(repo, repo).length, 0);
 });
+
+test('syncLocalConfig copies the main checkout’s .env.local into each mission worktree, never overwriting', async () => {
+	const { syncLocalConfig } = await import('../src/model/missions.mjs');
+	const { execFileSync } = await import('node:child_process');
+	const base = fs.mkdtempSync(path.join(os.tmpdir(), 'av-sync-'));
+	const repo = path.join(base, 'repo');
+	const wt = path.join(base, 'wt');
+	fs.mkdirSync(repo);
+	fs.mkdirSync(wt);
+	execFileSync('git', ['init', '-q'], { cwd: repo });
+	fs.writeFileSync(path.join(repo, '.gitignore'), '.env.local\n');
+	fs.writeFileSync(path.join(repo, '.env.local'), 'BUNDLE_IDENTIFIER=main\n');
+	fs.writeFileSync(path.join(wt, '.gitignore'), '.env.local\n');
+
+	const db = {
+		missionProjects: () => [{ projectId: 'p', folder: 'app', worktreePath: wt }],
+		project: () => ({ id: 'p', name: 'app', repoPath: repo }),
+		projectProcedures: () => [],
+		membersOf: () => [],
+	};
+	const mission = { id: 'mi' };
+	assert.equal(syncLocalConfig(db, mission).length, 1);
+	assert.equal(fs.readFileSync(path.join(wt, '.env.local'), 'utf8'), 'BUNDLE_IDENTIFIER=main\n');
+
+	// A change made in the worktree is kept.
+	fs.writeFileSync(path.join(wt, '.env.local'), 'BUNDLE_IDENTIFIER=mine\n');
+	assert.equal(syncLocalConfig(db, mission).length, 0);
+	assert.equal(fs.readFileSync(path.join(wt, '.env.local'), 'utf8'), 'BUNDLE_IDENTIFIER=mine\n');
+	assert.deepEqual(syncLocalConfig(db, null), []);
+});

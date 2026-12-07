@@ -27,6 +27,7 @@ import {
 	roleArgs,
 	resolveProject,
 	missionProjectsDetailed,
+	syncLocalConfig,
 	pasteInto,
 	TITLE_MAX,
 } from '../model/missions.mjs';
@@ -36,7 +37,7 @@ import { createReaper, fetchBranches, listBranches, removeWorktree } from '../gi
 import { createPtyPool } from '../claude/pty.mjs';
 import { createPool, stopManager, wakeManager } from '../model/hiring.mjs';
 import { createPreviews } from '../model/preview.mjs';
-import { findEditor, openFolder } from '../model/open.mjs';
+import { findEditor, findEditors, openFolder } from '../model/open.mjs';
 import { pickFolder } from '../model/pick.mjs';
 import { createTickets } from '../model/tickets.mjs';
 import { createAttachments } from '../model/attachments.mjs';
@@ -242,6 +243,12 @@ export async function start({ port = DEFAULT_PORT, sinceMs } = {}) {
 	tick.unref?.();
 
 	const url = `http://127.0.0.1:${port}/`;
+	// Workspaces created before local config was copied, or whose main
+	// checkout gained a file since: brought up to date once, at startup.
+	for (const mission of db.missions()) {
+		const copied = syncLocalConfig(db, mission);
+		if (copied.length) process.stdout.write(`config locale copiée : ${copied.join(', ')}\n`);
+	}
 	// Adopt what a previous run already prepared before building anything new:
 	// the pool is in-memory, and without this every restart silently paid for
 	// another full dependency install.
@@ -400,6 +407,13 @@ async function handleMessage(msg, { db, root, ptys, pool, reaper, previews, port
 	const release = (id) => {
 		previews.stop(id);
 		ptys.kill(shellId(id));
+	};
+
+	/** The git-ignored local config of a mission's projects, into its worktrees. */
+	const syncMissionOf = (missionId) => {
+		if (!missionId) return;
+		const copied = syncLocalConfig(db, db.mission(String(missionId)));
+		if (copied.length) log(`config locale copiée : ${copied.join(', ')}`);
 	};
 
 	/** A member's role options, given again on every resume. */
@@ -790,13 +804,26 @@ async function handleMessage(msg, { db, root, ptys, pool, reaper, previews, port
 			 * The path was in the database and nowhere on screen.
 			 */
 			case 'open:path': {
-				const t = targetOf();
+				// A whole mission: its directory, every project of it on its branch.
+				let t;
+				if (msg?.missionId && !msg.managerId && !msg.projectId) {
+					const mission = db.mission(String(msg.missionId));
+					if (!mission) return { ok: false, error: 'mission inconnue' };
+					// A legacy mission has no directory of its own: its one member's worktree.
+					const dir = mission.legacy ? db.membersOf(mission.id)[0]?.worktreePath ?? null : mission.dir;
+					t = { ok: true, dir, label: mission.branch ?? mission.id };
+				} else {
+					t = targetOf();
+				}
 				if (!t.ok) return t;
-				const r = openFolder(t.dir, { mode: msg.mode === 'editor' ? 'editor' : 'files' });
+				// Opened by hand: it must run as the main checkout does.
+				syncMissionOf(msg.missionId ?? db.manager(msg.managerId ?? '')?.missionId);
+				const mode = ['editor', 'vscode', 'rider'].includes(msg.mode) ? msg.mode : 'files';
+				const r = openFolder(t.dir, { mode });
 				return r.ok ? { ...r, label: t.label } : r;
 			}
 			case 'open:tools':
-				return { ok: true, editor: findEditor(), platform: process.platform };
+				return { ok: true, editor: findEditor(), editors: findEditors(), platform: process.platform };
 
 			/*
 			 * A real shell, in the manager's worktree.
@@ -816,6 +843,7 @@ async function handleMessage(msg, { db, root, ptys, pool, reaper, previews, port
 				// with its history and its current directory.
 				if (ptys.has(id)) return { ok: true, id, already: true };
 
+				syncMissionOf(m.missionId);
 				const { bin, args } = resolveShell();
 				// The same sanitised environment as a session: a `claude` launched
 				// from this shell must write its transcript like any other.
@@ -829,8 +857,10 @@ async function handleMessage(msg, { db, root, ptys, pool, reaper, previews, port
 
 			case 'manager:stop':
 				return stopManager({ db, ptys, managerId: msg.managerId });
-			case 'manager:wake':
+			case 'manager:wake': {
+				syncMissionOf(db.manager(msg.managerId ?? '')?.missionId);
 				return await wakeManager({ db, ptys, managerId: msg.managerId, extra: wakeArgs(msg.managerId) });
+			}
 			/*
 			 * What a member changed. A dev answers for its project; a coordinating
 			 * manager for the whole mission, every path prefixed by its folder.

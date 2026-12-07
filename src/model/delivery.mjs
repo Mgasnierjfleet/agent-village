@@ -279,7 +279,40 @@ export function findSkill(name, dirs = [path.join(os.homedir(), '.claude', 'skil
 	return null;
 }
 
+/**
+ * The ticket a mission was started from, read off its brief: the first line is
+ * `<key> — <title>`, and a line `Ticket : <url>` follows (missionFromTicket).
+ *
+ * Azure DevOps keys are `#8119` and become `AB#8119`, the form GitHub links to
+ * Azure Boards; a Jira key (`APP-12`) is kept as it is.
+ */
+export function ticketOf(text) {
+	const t = String(text ?? '');
+	const url = /^Ticket : (https?:\/\/\S+)$/m.exec(t)?.[1] ?? null;
+	if (!url) return null;
+	const key = /^\s*(#\d+|[A-Z][A-Z0-9]+-\d+)\b/.exec(t)?.[1] ?? null;
+	const azureId = key?.startsWith('#') ? key.slice(1) : /\/_workitems\/edit\/(\d+)/.exec(url)?.[1] ?? null;
+	if (azureId) return { ref: `AB#${azureId}`, id: azureId, url, provider: 'azure' };
+	if (key) return { ref: key, id: key, url, provider: 'jira' };
+	return null;
+}
+
+/** What the PR must say about the ticket, whatever the branch is called. */
+export function ticketLines(ticket) {
+	if (!ticket) return [];
+	return ticket.provider === 'azure'
+		? [
+				`Ticket de la mission : ${ticket.ref} (${ticket.url}).`,
+				`La branche ne porte pas l’ID, mais fais exactement comme si elle s’appelait \`…/${ticket.ref}-…\` : la première ligne de la description est \`${ticket.ref}\`, suivie d’une ligne vide, et le titre suit le format du template avec cet ID (\`#${ticket.id} - …\` ou \`${ticket.ref} - …\`). Ne propose pas de créer de work item.`,
+			]
+		: [
+				`Ticket de la mission : ${ticket.ref} (${ticket.url}).`,
+				`Commence le titre par \`${ticket.ref} - \` et mets \`${ticket.ref}\` en première ligne de la description, suivie d’une ligne vide.`,
+			];
+}
+
 export function prPrompt({ skillDir, branch, base, mission, brief }) {
+	const ticket = ticketOf(brief);
 	return [
 		`Rédige la Pull Request de la branche courante \`${branch}\` vers \`${base}\`, en appliquant le skill ${PR_SKILL} : lis ${path.join(skillDir, 'SKILL.md')} et les références qu’il cite, puis suis-le.`,
 		'',
@@ -290,6 +323,7 @@ export function prPrompt({ skillDir, branch, base, mission, brief }) {
 		'- Compte les caractères à la main si le script du skill a besoin d’un fichier.',
 		'- Ignore les étapes du skill qui viennent après la publication (captures, work item) : l’utilisateur s’en occupe.',
 		'',
+		...ticketLines(ticket),
 		`Mission qui a produit ces changements : ${mission}`,
 		brief ? `Consigne de la mission :\n${clip(brief, 3000)}` : '',
 		'',

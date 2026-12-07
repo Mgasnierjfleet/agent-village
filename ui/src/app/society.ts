@@ -7,6 +7,7 @@
  * running CSS animations. Track by index, or forget to track at all, and the
  * village stutters once a second.
  */
+import { OpenFolderComponent } from './open-folder';
 import { ChangeDetectionStrategy, Component, computed, input, output, signal } from '@angular/core';
 import { CharacterComponent } from './character';
 import { IconComponent } from './icon';
@@ -43,6 +44,8 @@ interface Worktree {
   blocked: boolean;
   /** The whole mission has finished: the user's turn. */
   done: boolean;
+  /** The mission's id, when the members belong to one. */
+  missionId: string | null;
 }
 
 /** A manager has no name of its own; it is known by what it was asked to do. */
@@ -78,7 +81,7 @@ export function subagentAsRenderable(a: Subagent): Renderable {
 @Component({
   selector: 'app-society',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [CharacterComponent, IconComponent],
+  imports: [CharacterComponent, IconComponent, OpenFolderComponent],
   host: {
     class: 'society',
     '[class.has-blocked]': 'hasBlocked()',
@@ -150,6 +153,9 @@ export function subagentAsRenderable(a: Subagent): Renderable {
             }
             <h3 [title]="w.title">{{ w.title || 'Mission sans titre' }}</h3>
             <span class="ls-branch" [title]="w.path ?? ''"><app-icon name="branch" [size]="12" />{{ w.branch }}</span>
+            @if (w.missionId) {
+              <app-open-folder [missionId]="w.missionId" [path]="w.path" />
+            }
           </header>
 
           <ul class="ls-members">
@@ -245,6 +251,7 @@ export class SocietyComponent {
           agentCount: 0,
           blocked: false,
           done: false,
+          missionId: mission ? mission.id : null,
         };
         groups.set(key, g);
       }
