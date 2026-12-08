@@ -764,6 +764,7 @@ export async function dismissMember({
 	force = false,
 	root,
 	onLeave = () => {},
+	onClose = async () => {},
 }) {
 	const member = db.manager(managerId);
 	if (!member) return { ok: false, error: 'membre inconnu' };
@@ -799,6 +800,13 @@ export async function dismissMember({
 	}
 
 	if (closes) {
+		// Archived while its worktrees and conversations are still there. A
+		// mission that cannot be archived still closes: the user asked for it.
+		try {
+			await onClose(mission);
+		} catch {
+			/* the history is a record, never a reason to keep a mission open */
+		}
 		await removeMissionWorkspace({ db, mission, reaper, root });
 	} else {
 		for (const m of leaving) db.removeManager(m.id);

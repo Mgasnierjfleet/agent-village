@@ -143,6 +143,26 @@ CREATE TABLE IF NOT EXISTS project_skills (
  * the daemon puts their text into the agents' system prompt, so they live
  * here. Deleting one takes it out of every selection.
  */
+/*
+ * Finished missions. Closing a mission removes its row above; this keeps what
+ * is needed to read it later and pick it up again (model/history.mjs). Lists
+ * are stored as JSON: they are read whole, never queried.
+ */
+CREATE TABLE IF NOT EXISTS mission_history (
+  id              TEXT PRIMARY KEY,
+  society_id      TEXT NOT NULL REFERENCES societies(id) ON DELETE CASCADE,
+  title           TEXT NOT NULL DEFAULT '',
+  text            TEXT NOT NULL,
+  branch          TEXT NOT NULL,
+  projects_json   TEXT NOT NULL DEFAULT '[]',
+  prs_json        TEXT NOT NULL DEFAULT '[]',
+  members_json    TEXT NOT NULL DEFAULT '[]',
+  transcripts_dir TEXT,
+  created_at      INTEGER,
+  closed_at       INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS mission_history_by_society ON mission_history(society_id, closed_at);
+
 CREATE TABLE IF NOT EXISTS procedures (
   id            TEXT PRIMARY KEY,
   name          TEXT NOT NULL,
@@ -515,6 +535,47 @@ export function openDb(file = path.join(HOME, 'village.db')) {
 			db.prepare('UPDATE missions SET title = ? WHERE id = ?').run(String(title ?? ''), id);
 			flush();
 		},
+		// ------------------------------------------------------------- history
+		addHistory(e) {
+			db.prepare(
+				`INSERT OR REPLACE INTO mission_history
+				 (id, society_id, title, text, branch, projects_json, prs_json, members_json, transcripts_dir, created_at, closed_at)
+				 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			).run(
+				e.id,
+				e.societyId,
+				String(e.title ?? ''),
+				String(e.text ?? ''),
+				String(e.branch ?? ''),
+				JSON.stringify(e.projects ?? []),
+				JSON.stringify(e.prs ?? []),
+				JSON.stringify(e.members ?? []),
+				e.transcriptsDir ?? null,
+				e.createdAt ?? null,
+				e.closedAt ?? Date.now(),
+			);
+			flush();
+		},
+		/** A society's finished missions, the most recent first. */
+		historyOf(societyId) {
+			return db
+				.prepare('SELECT * FROM mission_history WHERE society_id = ? ORDER BY closed_at DESC')
+				.all(societyId)
+				.map(rowToHistory);
+		},
+		historyEntry(id) {
+			const r = db.prepare('SELECT * FROM mission_history WHERE id = ?').get(String(id));
+			return r ? rowToHistory(r) : null;
+		},
+		setHistoryPrs(id, prs) {
+			db.prepare('UPDATE mission_history SET prs_json = ? WHERE id = ?').run(JSON.stringify(prs ?? []), String(id));
+			flush();
+		},
+		removeHistory(id) {
+			db.prepare('DELETE FROM mission_history WHERE id = ?').run(String(id));
+			flush();
+		},
+
 		removeMission(id) {
 			db.prepare('DELETE FROM missions WHERE id = ?').run(id);
 			flush();
@@ -694,6 +755,29 @@ const rowToMission = (r) => ({
 	dir: r.dir,
 	legacy: Boolean(r.legacy),
 	createdAt: r.created_at,
+});
+
+const parseList = (json) => {
+	try {
+		const v = JSON.parse(json ?? '[]');
+		return Array.isArray(v) ? v : [];
+	} catch {
+		return [];
+	}
+};
+
+const rowToHistory = (r) => ({
+	id: r.id,
+	societyId: r.society_id,
+	title: r.title ?? '',
+	text: r.text,
+	branch: r.branch,
+	projects: parseList(r.projects_json),
+	prs: parseList(r.prs_json),
+	members: parseList(r.members_json),
+	transcriptsDir: r.transcripts_dir ?? null,
+	createdAt: r.created_at ?? null,
+	closedAt: r.closed_at,
 });
 
 const rowToMissionProject = (r) => ({

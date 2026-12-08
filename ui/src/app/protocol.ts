@@ -263,6 +263,10 @@ export type OutboundMessage =
   | { type: 'preview:list' }
   | { type: 'open:path'; managerId?: string; projectId?: string; missionId?: string; mode?: OpenMode }
   | { type: 'open:tools' }
+  | { type: 'history:list'; societyId: string }
+  | { type: 'history:refresh'; id: string }
+  | { type: 'history:remove'; id: string }
+  | { type: 'history:relaunch'; id: string }
   | {
       type: 'mission:proposeBranch';
       societyId: string;
@@ -607,4 +611,19 @@ export type OpenMode = 'files' | 'editor' | 'vscode' | 'rider';
 export interface EditorInfo {
   id: 'vscode' | 'rider';
   name: string;
+}
+
+/** A finished mission, kept to be read and picked up again. */
+export interface HistoryEntry {
+  id: string;
+  societyId: string;
+  title: string;
+  text: string;
+  branch: string;
+  projects: { projectId: string; name: string; folder: string }[];
+  prs: { project: string; number: number; url: string; state: string; title: string }[];
+  members: { role: string; label: string; project: string | null; report: string; transcript: string | null }[];
+  transcriptsDir: string | null;
+  createdAt: number | null;
+  closedAt: number;
 }

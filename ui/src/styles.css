@@ -3129,3 +3129,40 @@ body.dm-resizing { cursor: col-resize; user-select: none; }
 	white-space: pre;
 	overflow: auto;
 }
+
+/* Finished missions: a quiet list under the open ones. */
+.so-hist-toggle {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	margin: 18px 0 8px;
+	background: none;
+	border: 0;
+	color: var(--dim);
+	font: inherit;
+	font-size: 12px;
+	font-weight: 650;
+	cursor: pointer;
+	padding: 0;
+}
+.so-hist-toggle:hover { color: var(--txt); }
+.so-hist { opacity: 0.92; }
+.so-hist-prs { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.so-pr {
+	font-size: 11px;
+	padding: 2px 8px;
+	border-radius: 999px;
+	text-decoration: none;
+	border: 1px solid var(--line);
+	color: var(--dim);
+}
+.so-pr[data-state='OPEN'] { color: #8fe0b5; border-color: rgba(78, 201, 138, 0.5); }
+.so-pr[data-state='MERGED'] { color: #c4b0ff; border-color: rgba(167, 139, 250, 0.5); }
+.so-pr[data-state='CLOSED'] { color: #feb2b2; border-color: rgba(244, 104, 95, 0.5); }
+.so-hist-reports { margin-top: 10px; max-height: 320px; overflow: auto; border-top: 1px solid var(--line); padding-top: 8px; }
+.so-hist-who { margin: 8px 0 2px; font-size: 11px; font-weight: 700; color: var(--dim); text-transform: uppercase; letter-spacing: 0.04em; }
+.so-hist-report { margin: 0; font-size: 12px; white-space: pre-wrap; line-height: 1.45; }
+.so-hist-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; margin-top: 10px; }
+.so-link.danger { color: #f4685f; }
+
+.so-hist-note { font-size: 11px; color: #4ec98a; }

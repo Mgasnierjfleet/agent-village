@@ -39,6 +39,7 @@ import { createReaper, fetchBranches, listBranches, removeWorktree } from '../gi
 import { createPtyPool } from '../claude/pty.mjs';
 import { createPool, stopManager, wakeManager } from '../model/hiring.mjs';
 import { proposeBranch } from '../model/branch-name.mjs';
+import { archiveMission, refreshPrs, relaunchBrief, removeHistory } from '../model/history.mjs';
 import { createPreviews } from '../model/preview.mjs';
 import { findEditor, findEditors, openFolder } from '../model/open.mjs';
 import { pickFolder } from '../model/pick.mjs';
@@ -554,6 +555,27 @@ async function handleMessage(msg, { db, root, ptys, pool, reaper, previews, port
 					log,
 				});
 
+			// ---------------------------------------------- finished missions
+			case 'history:list': {
+				if (!societyOf(msg.societyId)) return { ok: false, error: 'société inconnue' };
+				return { ok: true, history: db.historyOf(msg.societyId) };
+			}
+			case 'history:refresh':
+				return await refreshPrs(db, String(msg.id ?? ''));
+			case 'history:remove':
+				return removeHistory(db, String(msg.id ?? ''));
+			/*
+			 * What the mission form is filled with to pick a finished mission up:
+			 * the same branch and projects, and a brief that says what was done.
+			 * Nothing is created here — the user reads it and launches.
+			 */
+			case 'history:relaunch': {
+				const entry = db.historyEntry(String(msg.id ?? ''));
+				if (!entry) return { ok: false, error: 'mission introuvable dans l’historique' };
+				const projectIds = entry.projects.map((p) => p.projectId).filter((id) => db.project(id));
+				return { ok: true, title: entry.title, text: relaunchBrief(entry), branch: entry.branch, projectIds };
+			}
+
 			// The new branch's name, by the procedures: proposed, then edited in the form.
 			case 'mission:proposeBranch':
 				return await proposeBranch(db, {
@@ -965,6 +987,10 @@ async function handleMessage(msg, { db, root, ptys, pool, reaper, previews, port
 						force: Boolean(msg.force),
 						root,
 						onLeave: release,
+						onClose: async (mission) => {
+							const e = await archiveMission(db, mission);
+							if (e) log(`mission archivée : ${e.title} (${e.prs.length} PR)`);
+						},
 					});
 					if (r.ok) for (const id of r.removed) relay?.forget(id);
 					return r;

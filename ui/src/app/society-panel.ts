@@ -33,7 +33,7 @@ import { TicketPickerComponent } from './ticket-picker';
 import { IconComponent } from './icon';
 import { TicketsService, titleFromTicket } from './tickets.service';
 import { missionTitle } from './pixel/layout';
-import type { BranchOption, BranchesReply, Ticket } from './protocol';
+import type { BranchOption, BranchesReply, HistoryEntry, Ticket } from './protocol';
 import { ago } from './tickets-view';
 import { ProceduresService } from './procedures.service';
 
@@ -380,6 +380,56 @@ type SelectionTarget = string;
           } @empty {
             <p class="so-hint center">Aucune mission en cours.</p>
           }
+
+          <!-- Finished missions: what was done, their PRs, and a way to pick one up again. -->
+          @if (history().length) {
+            <button type="button" class="so-hist-toggle" (click)="historyOpen.set(!historyOpen())" [attr.aria-expanded]="historyOpen()">
+              <span class="dm-caret">{{ historyOpen() ? '▾' : '▸' }}</span> Historique · {{ history().length }}
+            </button>
+            @if (historyOpen()) {
+              @for (h of history(); track h.id) {
+                <article class="so-card so-hist">
+                  <h3 [title]="h.text">{{ h.title }}</h3>
+                  <p class="so-meta">
+                    <span class="so-mono">{{ h.branch }}</span>
+                    <span>· fermée {{ when(h.closedAt) }}</span>
+                  </p>
+                  @if (h.prs.length) {
+                    <div class="so-hist-prs">
+                      @for (pr of h.prs; track pr.url) {
+                        <a class="so-pr" [attr.data-state]="pr.state" [href]="pr.url" target="_blank" rel="noopener" [title]="pr.title">
+                          {{ pr.project }} #{{ pr.number }} · {{ prState(pr.state) }}
+                        </a>
+                      }
+                    </div>
+                  } @else {
+                    <p class="so-hint">Aucune PR ouverte.</p>
+                  }
+                  @if (historyDetails() === h.id) {
+                    <div class="so-hist-reports">
+                      @for (mem of h.members; track mem.label) {
+                        @if (mem.report) {
+                          <p class="so-hist-who">{{ mem.label }}</p>
+                          <p class="so-hist-report">{{ mem.report }}</p>
+                        }
+                      }
+                    </div>
+                  }
+                  <div class="so-hist-actions">
+                    <button type="button" class="so-btn primary small" (click)="relaunch(h)" title="Nouvelle mission sur la même branche, avec ce qui a déjà été fait">↻ Relancer</button>
+                    <button type="button" class="so-link" (click)="historyDetails.set(historyDetails() === h.id ? null : h.id)">
+                      {{ historyDetails() === h.id ? 'Masquer' : 'Ce qui a été fait' }}
+                    </button>
+                    <button type="button" class="so-link" [disabled]="refreshingHistory() === h.id" (click)="refreshHistory(h)" title="Relire l’état des PR sur GitHub">
+                      @if (refreshingHistory() === h.id) { <span class="tk-spin"></span> lecture… } @else { État des PR }
+                    </button>
+                    @if (historyNote()?.id === h.id) { <span class="so-hist-note">{{ historyNote()!.text }}</span> }
+                    <button type="button" class="so-link danger" (click)="forgetHistory(h)">Supprimer</button>
+                  </div>
+                </article>
+              }
+            }
+          }
         }
       }
 
@@ -667,6 +717,80 @@ export class SocietyPanelComponent {
     return this.branches().find((b) => !b.inUse.length && ref.test(b.name)) ?? null;
   });
 
+  // ----------------------------------------------------------- history
+  /** This society's finished missions, the most recent first. */
+  readonly history = signal<HistoryEntry[]>([]);
+  readonly historyOpen = signal(false);
+  readonly historyDetails = signal<string | null>(null);
+  /** Missions seen open last time: one that disappears was just closed. */
+  private missionIds = '';
+
+  async loadHistory(): Promise<void> {
+    const r = await this.village.send<Reply & { history?: HistoryEntry[] }>({ type: 'history:list', societyId: this.society().id });
+    if (r.ok) this.history.set(r.history ?? []);
+  }
+
+  prState(state: string): string {
+    return ({ OPEN: 'ouverte', MERGED: 'fusionnée', CLOSED: 'fermée' } as Record<string, string>)[state] ?? state.toLowerCase();
+  }
+
+  /** Which entry's PRs are being read, and what the last read said. */
+  readonly refreshingHistory = signal<string | null>(null);
+  readonly historyNote = signal<{ id: string; text: string } | null>(null);
+
+  async refreshHistory(h: HistoryEntry): Promise<void> {
+    this.refreshingHistory.set(h.id);
+    this.historyNote.set(null);
+    const r = await this.village.send<Reply & { entry?: HistoryEntry }>({ type: 'history:refresh', id: h.id });
+    this.refreshingHistory.set(null);
+    if (!r.ok || !r.entry) {
+      this.historyNote.set({ id: h.id, text: r.error ?? 'lecture des PR impossible' });
+      return;
+    }
+    // Say what the read found: an unchanged list looks exactly like a dead button.
+    const before = new Map(h.prs.map((p) => [p.url, p.state]));
+    const changed = r.entry.prs.filter((p) => before.get(p.url) !== p.state).length;
+    this.history.update((list) => list.map((x) => (x.id === h.id ? r.entry! : x)));
+    this.historyNote.set({
+      id: h.id,
+      text: changed ? `✓ ${changed} PR mise${changed > 1 ? 's' : ''} à jour` : '✓ à jour, rien n’a changé',
+    });
+    setTimeout(() => {
+      if (this.historyNote()?.id === h.id) this.historyNote.set(null);
+    }, 4000);
+  }
+
+  async forgetHistory(h: HistoryEntry): Promise<void> {
+    if (!confirm(`Supprimer « ${h.title} » de l’historique ?\n\nLa branche et les PR ne sont pas touchées.`)) return;
+    const r = await this.village.send<Reply>({ type: 'history:remove', id: h.id });
+    if (!r.ok) {
+      this.say(r.error ?? 'suppression impossible', 'err');
+      return;
+    }
+    this.history.update((list) => list.filter((x) => x.id !== h.id));
+  }
+
+  /**
+   * Pick a finished mission up: the form, filled with the same branch and
+   * projects and a brief that says what was done. The user reads, then launches.
+   */
+  async relaunch(h: HistoryEntry): Promise<void> {
+    const r = await this.village.send<Reply & { title?: string; text?: string; branch?: string; projectIds?: string[] }>({ type: 'history:relaunch', id: h.id });
+    if (!r.ok) {
+      this.say(r.error ?? 'relance impossible', 'err');
+      return;
+    }
+    this.cancelCompose();
+    this.tab.set('missions');
+    this.composing.set(true);
+    this.missionTitle.set(r.title ?? h.title);
+    this.missionText.set(r.text ?? '');
+    this.chosenProjects.set(new Set(r.projectIds ?? []));
+    this.branchMode.set('existing');
+    this.chosenBranch.set(r.branch ?? h.branch);
+    this.say('mission préparée : relis le texte, puis lance', 'ok');
+  }
+
   /** The mission whose title is being edited. */
   readonly renamingMission = signal<string | null>(null);
   readonly renaming = signal(false);
@@ -729,6 +853,16 @@ export class SocietyPanelComponent {
 
   constructor() {
     void this.loadLibraries();
+    // The history: read for this society, and again whenever a mission
+    // closes — its record is written as it goes.
+    effect(() => {
+      const id = this.society().id;
+      const open = this.society().missions.map((m) => m.id).sort().join(',');
+      const closed = this.missionIds && this.missionIds.split(',').some((x) => x && !open.split(',').includes(x));
+      const changedSociety = !this.missionIds.startsWith(`${id}:`);
+      this.missionIds = `${id}:${open}`;
+      if (changedSociety || closed) untracked(() => void this.loadHistory());
+    });
     // The branch list follows the chosen projects, read when it is needed:
     // the existing-branch picker is open, or a ticket might have one.
     effect(() => {
