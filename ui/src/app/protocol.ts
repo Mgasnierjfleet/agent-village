@@ -233,7 +233,9 @@ export type OutboundMessage =
   | { type: 'manager:summary'; managerId: string }
   | { type: 'manager:changes'; managerId: string }
   | { type: 'manager:tree'; managerId: string }
-  | { type: 'manager:fileDiff'; managerId: string; path: string }
+  | { type: 'manager:fileDiff'; managerId: string; path: string; full?: boolean }
+  | { type: 'manager:readFile'; managerId: string; path: string }
+  | { type: 'manager:writeFile'; managerId: string; path: string; content: string; hash: string }
   | { type: 'delivery:status'; managerId: string }
   | { type: 'delivery:proposeCommit'; managerId: string }
   | { type: 'delivery:commit'; managerId: string; key: string; title: string; body?: string }
@@ -261,6 +263,14 @@ export type OutboundMessage =
   | { type: 'preview:list' }
   | { type: 'open:path'; managerId?: string; projectId?: string; missionId?: string; mode?: OpenMode }
   | { type: 'open:tools' }
+  | {
+      type: 'mission:proposeBranch';
+      societyId: string;
+      projectIds: string[];
+      title: string;
+      text: string;
+      ticket: { key: string; title: string; type: string } | null;
+    }
   | { type: 'shell:open'; managerId: string }
   | { type: 'shell:close'; managerId: string }
   | { type: 'pty:input'; managerId: string; data: string }
@@ -517,6 +527,13 @@ export interface FileDiffReply extends Reply {
   untracked?: boolean;
   tooLarge?: boolean;
   size?: number;
+}
+
+/** A worktree file's text, and the hash a save must still match. */
+export interface ReadFileReply extends Reply {
+  path?: string;
+  content?: string;
+  hash?: string;
 }
 
 export interface AttachReply extends Reply {

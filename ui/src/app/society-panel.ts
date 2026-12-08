@@ -213,6 +213,23 @@ type SelectionTarget = string;
                   Branche existante
                 </button>
               </div>
+              @if (branchMode() === 'new') {
+                <div class="so-newbranch">
+                  <app-icon name="branch" [size]="13" />
+                  <input
+                    type="text"
+                    class="so-input so-mono"
+                    placeholder="nom de la branche (vide : nommée par le village)"
+                    [value]="newBranch()"
+                    (input)="newBranch.set($any($event.target).value)"
+                    (keydown.enter)="$event.preventDefault()"
+                  />
+                  <button type="button" class="so-link" title="Proposer un nom qui suit les procédures (noms de branches)" [disabled]="proposingBranch() || !missionText().trim()" (click)="proposeBranch()">
+                    @if (proposingBranch()) { <span class="tk-spin"></span> } @else { Proposer }
+                  </button>
+                </div>
+                @if (branchNote()) { <p class="so-hint">{{ branchNote() }}</p> }
+              }
               @if (branchMode() === 'existing') {
                 @if (!chosenProjects().size) {
                   <p class="so-hint">Coche d’abord les projets : on cherche la branche dans leurs dépôts.</p>
@@ -622,6 +639,12 @@ export class SocietyPanelComponent {
   /** A new branch, or one that already exists in the projects' repositories. */
   readonly branchMode = signal<'new' | 'existing'>('new');
   readonly chosenBranch = signal('');
+  /** The new branch's name, proposed from the procedures and editable. Empty: the village names it. */
+  readonly newBranch = signal('');
+  readonly proposingBranch = signal(false);
+  readonly branchNote = signal('');
+  /** Bumped on every proposal, so a late answer never overwrites a newer one. */
+  private branchAsk = 0;
   readonly branchQuery = signal('');
   readonly branches = signal<BranchOption[]>([]);
   readonly branchesBusy = signal(false);
@@ -748,6 +771,41 @@ export class SocietyPanelComponent {
     // A project named like the ticket's is most likely the one concerned.
     const match = this.society().projects.filter((p) => p.name.toLowerCase() === t.project.toLowerCase());
     if (match.length && !this.chosenProjects().size) this.chosenProjects.set(new Set(match.map((p) => p.id)));
+    // The village creates the branch before any agent starts: the naming
+    // procedure has to be applied here, not left to the agent.
+    void this.proposeBranch();
+  }
+
+  /** Ask the daemon for a branch name that follows the procedures. */
+  async proposeBranch(): Promise<void> {
+    const text = this.missionText().trim();
+    if (!text) return;
+    const ask = ++this.branchAsk;
+    const t = this.fromTicket();
+    this.proposingBranch.set(true);
+    this.branchNote.set('');
+    const r = await this.village.send<Reply & { branch?: string; source?: string; warning?: string }>({
+      type: 'mission:proposeBranch',
+      societyId: this.society().id,
+      projectIds: [...this.chosenProjects()],
+      title: this.missionTitle().trim(),
+      text,
+      ticket: t ? { key: t.key, title: t.title, type: t.type } : null,
+    });
+    if (ask !== this.branchAsk) return;
+    this.proposingBranch.set(false);
+    if (!r.ok || !r.branch) {
+      this.branchNote.set(r.error ?? 'proposition impossible : écris le nom toi-même');
+      return;
+    }
+    this.newBranch.set(r.branch);
+    this.branchNote.set(
+      r.source === 'procedure'
+        ? 'Proposé d’après tes procédures : modifie-le si besoin.'
+        : r.warning
+          ? `Pas de proposition (${r.warning}) : nom du village.`
+          : 'Aucune procédure sur les branches : nom du village.',
+    );
   }
 
   dropTicket(): void {
@@ -906,6 +964,10 @@ export class SocietyPanelComponent {
     this.branchMode.set('new');
     this.chosenBranch.set('');
     this.branchQuery.set('');
+    this.branchAsk++;
+    this.newBranch.set('');
+    this.branchNote.set('');
+    this.proposingBranch.set(false);
   }
 
   cancelCompose(): void {
@@ -1200,7 +1262,7 @@ export class SocietyPanelComponent {
     this.hire.emit({
       mission,
       title: this.missionTitle().trim(),
-      branch: this.branchMode() === 'existing' ? this.chosenBranch() : '',
+      branch: this.branchMode() === 'existing' ? this.chosenBranch() : this.newBranch().trim(),
       attachments: this.files().filter((f) => f.state === 'ok' && f.id).map((f) => f.id!),
       projectIds: [...this.chosenProjects()],
       agents: [...this.chosen()],

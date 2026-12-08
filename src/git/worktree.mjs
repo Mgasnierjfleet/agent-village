@@ -260,7 +260,7 @@ const MAX_DIFF_BYTES = 400_000;
  * It is also passed after `--`, so a path that looks like an option cannot
  * become one.
  */
-export async function fileDiff({ worktreePath, base, rel }) {
+export async function fileDiff({ worktreePath, base, rel, full = false }) {
 	if (typeof rel !== 'string' || !rel || !insideWorktree(worktreePath, rel)) {
 		return { ok: false, error: 'chemin hors du workspace' };
 	}
@@ -289,12 +289,91 @@ export async function fileDiff({ worktreePath, base, rel }) {
 		};
 	}
 
-	const r = await git(['diff', '--no-color', base, '--', rel], { cwd: worktreePath });
+	// `full`: the whole file, its changes in place — a context as large as any file.
+	const args = ['diff', '--no-color', ...(full ? ['-U1000000'] : []), base, '--', rel];
+	const r = await git(args, { cwd: worktreePath });
 	if (!r.ok) return { ok: false, error: (r.stderr || 'diff impossible').slice(0, 200) };
 	if (r.stdout.length > MAX_DIFF_BYTES) {
 		return { ok: true, path: rel, tooLarge: true, size: r.stdout.length, diff: '' };
 	}
-	return { ok: true, path: rel, diff: r.stdout };
+	// An unchanged file has no diff at all: in full mode, show it as context.
+	if (full && !r.stdout.trim()) {
+		const file = readWorkFile({ worktreePath, rel });
+		if (file.ok) {
+			const lines = file.content.replace(/\n$/, '').split('\n');
+			const body = lines.map((l) => ` ${l}`).join('\n');
+			return { ok: true, path: rel, full: true, diff: `@@ -1,${lines.length} +1,${lines.length} @@\n${body}` };
+		}
+	}
+	return { ok: true, path: rel, full, diff: r.stdout };
+}
+
+/** A content hash: what the editor read, so a save never overwrites a newer file. */
+const hashOf = (content) => crypto.createHash('sha1').update(content).digest('hex');
+
+/**
+ * Is `rel` a file the user may edit in this worktree?
+ *
+ * Inside it lexically AND once symlinks are resolved — a link in the checkout
+ * could otherwise point anywhere on the disk — and never inside `.git`.
+ */
+function editablePath(worktreePath, rel) {
+	if (typeof rel !== 'string' || !rel || !insideWorktree(worktreePath, rel)) return null;
+	if (rel.split(/[\\/]/).includes('.git')) return null;
+	const abs = path.resolve(worktreePath, rel);
+	try {
+		const root = fs.realpathSync(worktreePath);
+		const dir = fs.realpathSync(path.dirname(abs));
+		if (dir !== root && !dir.startsWith(root + path.sep)) return null;
+		if (fs.existsSync(abs) && fs.lstatSync(abs).isSymbolicLink()) {
+			const real = fs.realpathSync(abs);
+			if (!real.startsWith(root + path.sep)) return null;
+		}
+	} catch {
+		return null;
+	}
+	return abs;
+}
+
+/** A worktree file's text, to edit it. Refuses what cannot be edited as text. */
+export function readWorkFile({ worktreePath, rel }) {
+	const abs = editablePath(worktreePath, rel);
+	if (!abs) return { ok: false, error: 'chemin hors du workspace' };
+	let buf;
+	try {
+		const st = fs.statSync(abs);
+		if (!st.isFile()) return { ok: false, error: 'ce n’est pas un fichier' };
+		if (st.size > MAX_DIFF_BYTES) return { ok: false, error: 'fichier trop volumineux pour être modifié ici' };
+		buf = fs.readFileSync(abs);
+	} catch {
+		return { ok: false, error: 'fichier introuvable — il a peut-être été supprimé' };
+	}
+	if (buf.includes(0)) return { ok: false, error: 'fichier binaire : il ne se modifie pas ici' };
+	const content = buf.toString('utf8');
+	return { ok: true, path: rel, content, hash: hashOf(content) };
+}
+
+/**
+ * Save a file the user edited.
+ *
+ * `hash` is what they opened: an agent may have written the same file since,
+ * and its change must not be silently overwritten — the save is refused and
+ * the editor reloads.
+ */
+export function writeWorkFile({ worktreePath, rel, content, hash }) {
+	if (typeof content !== 'string') return { ok: false, error: 'contenu manquant' };
+	if (Buffer.byteLength(content) > MAX_DIFF_BYTES) return { ok: false, error: 'contenu trop volumineux' };
+	const current = readWorkFile({ worktreePath, rel });
+	if (!current.ok) return current;
+	if (current.hash !== hash) {
+		return { ok: false, conflict: true, error: 'le fichier a changé depuis son ouverture (l’agent l’a peut-être modifié) : recharge-le avant d’enregistrer' };
+	}
+	try {
+		fs.writeFileSync(path.resolve(worktreePath, rel), content);
+	} catch (e) {
+		return { ok: false, error: `écriture impossible : ${e?.message ?? e}` };
+	}
+	return { ok: true, path: rel, hash: hashOf(content) };
 }
 
 /**

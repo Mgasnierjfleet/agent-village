@@ -39,6 +39,8 @@ import {
 	changedFiles,
 	projectTree,
 	fileDiff,
+	readWorkFile,
+	writeWorkFile,
 } from '../git/worktree.mjs';
 import { newSessionId, buildArgs, resolveClaudeBin, sanitizedEnv } from '../claude/session.mjs';
 import { runInstall } from './hiring.mjs';
@@ -872,12 +874,33 @@ export async function memberTree(db, member) {
 	};
 }
 
-export async function memberFileDiff(db, member, rel) {
-	if (typeof rel !== 'string' || !rel) return { ok: false, error: 'chemin hors du workspace' };
-	const targets = memberTargets(db, member);
-	const t = targets.find((x) => (x.prefix ? rel.startsWith(x.prefix) : true));
-	if (!t) return { ok: false, error: 'chemin hors de la mission' };
-	const r = await fileDiff({ worktreePath: t.worktreePath, base: t.base, rel: rel.slice(t.prefix.length) });
+/** The project a mission-relative path is in, and the path inside it. */
+function targetFor(db, member, rel) {
+	if (typeof rel !== 'string' || !rel) return null;
+	const t = memberTargets(db, member).find((x) => (x.prefix ? rel.startsWith(x.prefix) : true));
+	return t ? { t, inner: rel.slice(t.prefix.length) } : null;
+}
+
+export async function memberFileDiff(db, member, rel, { full = false } = {}) {
+	const at = targetFor(db, member, rel);
+	if (!at) return { ok: false, error: 'chemin hors de la mission' };
+	const r = await fileDiff({ worktreePath: at.t.worktreePath, base: at.t.base, rel: at.inner, full });
+	return r.ok ? { ...r, path: rel } : r;
+}
+
+/** A file of the mission, to edit it in the diff explorer. */
+export function memberReadFile(db, member, rel) {
+	const at = targetFor(db, member, rel);
+	if (!at) return { ok: false, error: 'chemin hors de la mission' };
+	const r = readWorkFile({ worktreePath: at.t.worktreePath, rel: at.inner });
+	return r.ok ? { ...r, path: rel } : r;
+}
+
+/** Save a file edited in the diff explorer, unless it changed since it was read. */
+export function memberWriteFile(db, member, rel, content, hash) {
+	const at = targetFor(db, member, rel);
+	if (!at) return { ok: false, error: 'chemin hors de la mission' };
+	const r = writeWorkFile({ worktreePath: at.t.worktreePath, rel: at.inner, content, hash });
 	return r.ok ? { ...r, path: rel } : r;
 }
 

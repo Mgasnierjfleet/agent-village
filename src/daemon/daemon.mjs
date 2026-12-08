@@ -23,6 +23,8 @@ import {
 	memberChanges,
 	memberTree,
 	memberFileDiff,
+	memberReadFile,
+	memberWriteFile,
 	memberSummary,
 	roleArgs,
 	resolveProject,
@@ -36,6 +38,7 @@ import { resolveShortRoot, checkPathBudget } from '../git/roots.mjs';
 import { createReaper, fetchBranches, listBranches, removeWorktree } from '../git/worktree.mjs';
 import { createPtyPool } from '../claude/pty.mjs';
 import { createPool, stopManager, wakeManager } from '../model/hiring.mjs';
+import { proposeBranch } from '../model/branch-name.mjs';
 import { createPreviews } from '../model/preview.mjs';
 import { findEditor, findEditors, openFolder } from '../model/open.mjs';
 import { pickFolder } from '../model/pick.mjs';
@@ -551,6 +554,17 @@ async function handleMessage(msg, { db, root, ptys, pool, reaper, previews, port
 					log,
 				});
 
+			// The new branch's name, by the procedures: proposed, then edited in the form.
+			case 'mission:proposeBranch':
+				return await proposeBranch(db, {
+					societyId: msg.societyId,
+					projectIds: Array.isArray(msg.projectIds) ? msg.projectIds.map(String) : [],
+					title: String(msg.title ?? ''),
+					text: String(msg.text ?? ''),
+					ticket: msg.ticket && typeof msg.ticket === 'object'
+						? { key: String(msg.ticket.key ?? ''), title: String(msg.ticket.title ?? ''), type: String(msg.ticket.type ?? '') }
+						: null,
+				});
 			case 'mission:rename': {
 				const mission = db.mission(msg.missionId);
 				if (!mission) return { ok: false, error: 'mission inconnue' };
@@ -883,7 +897,18 @@ async function handleMessage(msg, { db, root, ptys, pool, reaper, previews, port
 			case 'manager:fileDiff': {
 				const ctx = worktreeOf(msg.managerId);
 				if (!ctx.ok) return ctx;
-				return await memberFileDiff(db, ctx.m, msg.path);
+				return await memberFileDiff(db, ctx.m, msg.path, { full: Boolean(msg.full) });
+			}
+			// Edited by hand in the diff explorer: read, then saved unless it moved.
+			case 'manager:readFile': {
+				const ctx = worktreeOf(msg.managerId);
+				if (!ctx.ok) return ctx;
+				return memberReadFile(db, ctx.m, msg.path);
+			}
+			case 'manager:writeFile': {
+				const ctx = worktreeOf(msg.managerId);
+				if (!ctx.ok) return ctx;
+				return memberWriteFile(db, ctx.m, msg.path, msg.content, String(msg.hash ?? ''));
 			}
 
 			/*

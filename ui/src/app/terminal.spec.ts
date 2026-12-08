@@ -165,6 +165,7 @@ describe('l’explorateur de diff', () => {
       type: 'manager:fileDiff',
       managerId: 'm1',
       path: 'src/app/tab1.page.html',
+      full: false,
     });
     const text = fixture.nativeElement.querySelector('.dm-lines')?.textContent ?? '';
     expect(text).toContain('decoding="async"');

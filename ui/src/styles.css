@@ -1100,6 +1100,7 @@ form.hire { flex-wrap: wrap; }
 
 .dm-tree {
 	width: 320px;
+	min-width: 160px;
 	flex: 0 0 auto;
 	overflow: auto;
 	border-right: 1px solid var(--line);
@@ -3059,3 +3060,72 @@ app-root {
 .ls-mission > header .of { flex-wrap: wrap; }
 .of-btn[data-ide='vscode']:hover { border-color: #3b9ff0; }
 .of-btn[data-ide='rider']:hover { border-color: #e2589b; }
+
+/* The new branch's name, proposed from the procedures, editable. */
+.so-newbranch { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
+.so-newbranch .so-input { flex: 1; min-width: 0; font-size: 12px; }
+
+/* The diff explorer: resize handle, view toggle, in-place editor. */
+.dm-split {
+	flex: 0 0 auto;
+	width: 6px;
+	margin-left: -3px;
+	margin-right: -3px;
+	z-index: 1;
+	cursor: col-resize;
+	background: transparent;
+	transition: background 0.12s;
+}
+.dm-split:hover,
+body.dm-resizing .dm-split { background: var(--c); opacity: 0.6; }
+body.dm-resizing { cursor: col-resize; user-select: none; }
+.dm-tree { border-right: 1px solid var(--line); }
+
+.dm-bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; z-index: 2; }
+.dm-file { flex: 1; min-width: 0; }
+.dm-seg { display: inline-flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
+.dm-seg button {
+	background: none;
+	border: 0;
+	color: var(--dim);
+	font: inherit;
+	font-size: 11px;
+	padding: 3px 9px;
+	cursor: pointer;
+}
+.dm-seg button.on { background: var(--c); color: #0b1020; font-weight: 650; }
+.dm-tool {
+	background: var(--panel);
+	border: 1px solid var(--line);
+	border-radius: 6px;
+	color: var(--txt);
+	font: inherit;
+	font-size: 11px;
+	padding: 3px 10px;
+	cursor: pointer;
+}
+.dm-tool:hover:not(:disabled) { border-color: var(--c); }
+.dm-tool:disabled { opacity: 0.45; cursor: default; }
+.dm-save { background: #2f8f5b; border-color: #2f8f5b; color: #fff; font-weight: 650; }
+.dm-err-inline { color: #f4685f; font-size: 11px; }
+.dm-ok-inline { color: #4ec98a; font-size: 11px; }
+
+.dm-editor {
+	display: block;
+	width: 100%;
+	height: calc(100% - 36px);
+	min-height: 300px;
+	box-sizing: border-box;
+	resize: none;
+	border: 0;
+	outline: none;
+	padding: 10px 14px;
+	background: var(--bg);
+	color: var(--txt);
+	font-family: Cascadia Mono, Consolas, ui-monospace, monospace;
+	font-size: 12px;
+	line-height: 1.5;
+	tab-size: 4;
+	white-space: pre;
+	overflow: auto;
+}
