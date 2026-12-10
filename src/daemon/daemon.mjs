@@ -23,6 +23,7 @@ import {
 	memberChanges,
 	memberTree,
 	memberFileDiff,
+	memberCommits,
 	memberReadFile,
 	memberWriteFile,
 	memberSummary,
@@ -81,6 +82,13 @@ import { seedBuiltins } from '../model/builtins.mjs';
 import { deliveryStatus, proposeCommit, commitProject, proposePr, createPr } from '../model/delivery.mjs';
 
 export const DEFAULT_PORT = 7787;
+/** The diff slice a browser asked for; anything unknown means everything. */
+function diffRange(r) {
+	if (r === 'committed' || r === 'uncommitted') return r;
+	if (typeof r === 'string' && /^commit:[0-9a-f]{7,40}$/i.test(r)) return r;
+	return 'all';
+}
+
 const PID_FILE = path.join(HOME, 'daemon.pid');
 const TICK_MS = 1_000;
 /** Procedures go into every agent's system prompt: refused past this, never cut. */
@@ -909,17 +917,22 @@ async function handleMessage(msg, { db, root, ptys, pool, reaper, previews, port
 			case 'manager:tree': {
 				const ctx = worktreeOf(msg.managerId);
 				if (!ctx.ok) return ctx;
-				return { ...(await memberTree(db, ctx.m)), branch: ctx.m.branch };
+				return { ...(await memberTree(db, ctx.m, { range: diffRange(msg.range) })), branch: ctx.m.branch };
 			}
 			case 'manager:changes': {
 				const ctx = worktreeOf(msg.managerId);
 				if (!ctx.ok) return ctx;
-				return { ...(await memberChanges(db, ctx.m)), branch: ctx.m.branch };
+				return { ...(await memberChanges(db, ctx.m, { range: diffRange(msg.range) })), branch: ctx.m.branch };
+			}
+			case 'manager:commits': {
+				const ctx = worktreeOf(msg.managerId);
+				if (!ctx.ok) return ctx;
+				return await memberCommits(db, ctx.m);
 			}
 			case 'manager:fileDiff': {
 				const ctx = worktreeOf(msg.managerId);
 				if (!ctx.ok) return ctx;
-				return await memberFileDiff(db, ctx.m, msg.path, { full: Boolean(msg.full) });
+				return await memberFileDiff(db, ctx.m, msg.path, { full: Boolean(msg.full), range: diffRange(msg.range) });
 			}
 			// Edited by hand in the diff explorer: read, then saved unless it moved.
 			case 'manager:readFile': {

@@ -149,6 +149,48 @@ export async function summarise({ worktreePath, base }) {
 	};
 }
 
+/** Git's empty tree: the "before" of a branch's very first commit. */
+const EMPTY_TREE = '4b825dc642cb6eb9a060e54bf8d69288fbee4904';
+
+/**
+ * Which slice of the branch a diff shows, as git refs.
+ *
+ * - `all`: everything since the branch left its base, in-flight work included.
+ * - `committed`: only what is committed on the branch.
+ * - `uncommitted`: only what is not committed yet.
+ * - `commit:<sha>`: that one commit.
+ *
+ * The base side is the MERGE BASE, not the base branch's tip: comparing to
+ * `main` directly would show, reversed, everything main gained since.
+ * `to: null` means the working tree; `untracked` says whether new files count.
+ * Null when the range does not apply here (a commit of another project).
+ */
+export async function resolveRange({ worktreePath, base, range = 'all' }) {
+	if (typeof range === 'string' && range.startsWith('commit:')) {
+		const sha = range.slice(7);
+		if (!/^[0-9a-f]{7,40}$/i.test(sha)) return null;
+		const ok = await git(['rev-parse', '--verify', '--quiet', `${sha}^{commit}`], { cwd: worktreePath });
+		if (!ok.ok || !ok.stdout.trim()) return null;
+		const parent = await git(['rev-parse', '--verify', '--quiet', `${sha}^`], { cwd: worktreePath });
+		return { from: parent.ok && parent.stdout.trim() ? parent.stdout.trim() : EMPTY_TREE, to: sha, untracked: false };
+	}
+	const mb = await git(['merge-base', base, 'HEAD'], { cwd: worktreePath });
+	const from = mb.ok && mb.stdout.trim() ? mb.stdout.trim() : base;
+	if (range === 'committed') return { from, to: 'HEAD', untracked: false };
+	if (range === 'uncommitted') return { from: 'HEAD', to: null, untracked: true };
+	return { from, to: null, untracked: true };
+}
+
+/** The branch's own commits, newest first. */
+export async function branchCommits({ worktreePath, base }) {
+	const r = await git(['log', '--format=%H%x09%h%x09%cI%x09%s', `${base}..HEAD`], { cwd: worktreePath });
+	if (!r.ok) return [];
+	return (r.stdout || '').split('\n').filter(Boolean).map((line) => {
+		const [sha, short, date, ...subject] = line.split('\t');
+		return { sha, short, date, subject: subject.join('\t') };
+	});
+}
+
 /**
  * Every file this manager touched, committed or not, as a flat list.
  *
@@ -157,11 +199,15 @@ export async function summarise({ worktreePath, base }) {
  * only view that makes sense while a mission is running. Untracked files are
  * fetched separately: no diff will ever mention them.
  */
-export async function changedFiles({ worktreePath, base }) {
+export async function changedFiles({ worktreePath, base, range = 'all' }) {
+	const rr = await resolveRange({ worktreePath, base, range });
+	if (!rr) return { ok: true, base, files: [] };
+	const refs = rr.to ? [rr.from, rr.to] : [rr.from];
+	const none = { ok: true, stdout: '' };
 	const [numstat, nameStatus, untracked] = await Promise.all([
-		git(['diff', '--numstat', base], { cwd: worktreePath }),
-		git(['diff', '--name-status', base], { cwd: worktreePath }),
-		git(['ls-files', '--others', '--exclude-standard'], { cwd: worktreePath }),
+		git(['diff', '--numstat', ...refs], { cwd: worktreePath }),
+		git(['diff', '--name-status', ...refs], { cwd: worktreePath }),
+		rr.untracked ? git(['ls-files', '--others', '--exclude-standard'], { cwd: worktreePath }) : none,
 	]);
 	if (!numstat.ok && !untracked.ok) {
 		return { ok: false, error: (numstat.stderr || 'diff impossible').slice(0, 200) };
@@ -208,11 +254,11 @@ const MAX_TREE_FILES = 20_000;
  * not cover. Walking the directory instead would return a hundred thousand
  * dependency files and drown the project in its own toolchain.
  */
-export async function projectTree({ worktreePath, base }) {
+export async function projectTree({ worktreePath, base, range = 'all' }) {
 	const [tracked, untracked, changes] = await Promise.all([
 		git(['ls-files'], { cwd: worktreePath }),
 		git(['ls-files', '--others', '--exclude-standard'], { cwd: worktreePath }),
-		changedFiles({ worktreePath, base }),
+		changedFiles({ worktreePath, base, range }),
 	]);
 	if (!tracked.ok) return { ok: false, error: (tracked.stderr || 'lecture impossible').slice(0, 200) };
 
@@ -260,15 +306,19 @@ const MAX_DIFF_BYTES = 400_000;
  * It is also passed after `--`, so a path that looks like an option cannot
  * become one.
  */
-export async function fileDiff({ worktreePath, base, rel, full = false }) {
+export async function fileDiff({ worktreePath, base, rel, full = false, range = 'all' }) {
 	if (typeof rel !== 'string' || !rel || !insideWorktree(worktreePath, rel)) {
 		return { ok: false, error: 'chemin hors du workspace' };
 	}
+	const rr = await resolveRange({ worktreePath, base, range });
+	if (!rr) return { ok: true, path: rel, diff: '' };
 
 	const abs = path.resolve(worktreePath, rel);
 	const tracked = await git(['ls-files', '--error-unmatch', '--', rel], { cwd: worktreePath });
 
 	// Untracked: git has no "before" to diff against, so the whole file is new.
+	// Outside the slice asked for when that slice stops at a commit.
+	if (!tracked.ok && !rr.untracked) return { ok: true, path: rel, diff: '' };
 	if (!tracked.ok) {
 		let content = '';
 		try {
@@ -290,14 +340,23 @@ export async function fileDiff({ worktreePath, base, rel, full = false }) {
 	}
 
 	// `full`: the whole file, its changes in place — a context as large as any file.
-	const args = ['diff', '--no-color', ...(full ? ['-U1000000'] : []), base, '--', rel];
+	const refs = rr.to ? [rr.from, rr.to] : [rr.from];
+	const args = ['diff', '--no-color', ...(full ? ['-U1000000'] : []), ...refs, '--', rel];
 	const r = await git(args, { cwd: worktreePath });
 	if (!r.ok) return { ok: false, error: (r.stderr || 'diff impossible').slice(0, 200) };
 	if (r.stdout.length > MAX_DIFF_BYTES) {
 		return { ok: true, path: rel, tooLarge: true, size: r.stdout.length, diff: '' };
 	}
 	// An unchanged file has no diff at all: in full mode, show it as context.
-	if (full && !r.stdout.trim()) {
+	if (full && !r.stdout.trim() && rr.to) {
+		const shown = await git(['show', `${rr.to}:${rel}`], { cwd: worktreePath });
+		if (shown.ok && shown.stdout.length <= MAX_DIFF_BYTES) {
+			const lines = shown.stdout.replace(/\n$/, '').split('\n');
+			const body = lines.map((l) => ` ${l}`).join('\n');
+			return { ok: true, path: rel, full: true, diff: `@@ -1,${lines.length} +1,${lines.length} @@\n${body}` };
+		}
+	}
+	if (full && !r.stdout.trim() && !rr.to) {
 		const file = readWorkFile({ worktreePath, rel });
 		if (file.ok) {
 			const lines = file.content.replace(/\n$/, '').split('\n');

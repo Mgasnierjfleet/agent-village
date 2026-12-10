@@ -44,8 +44,15 @@ type SelectionTarget = string;
   selector: 'app-society-panel',
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [OpenFolderComponent, PreviewComponent, TicketPickerComponent, IconComponent],
-  host: { class: 'sp-panel' },
+  host: { class: 'sp-panel', '[style.width.px]': 'width()' },
   template: `
+    <!-- Drag the left edge to widen or narrow the panel; double-click goes back to the default. -->
+    <div
+      class="sp-split"
+      title="tirer pour agrandir ou réduire · double-clic : taille normale"
+      (pointerdown)="startResize($event)"
+      (dblclick)="resetWidth()"
+    ></div>
     <header class="so-head">
       <div class="so-title">
         @if (renaming()) {
@@ -641,6 +648,32 @@ type SelectionTarget = string;
   `,
 })
 export class SocietyPanelComponent {
+  /** Null means the stylesheet's default width. Remembered between visits. */
+  readonly width = signal<number | null>(readPanelWidth());
+
+  startResize(ev: PointerEvent): void {
+    ev.preventDefault();
+    const startX = ev.clientX;
+    const startW = (ev.currentTarget as HTMLElement).parentElement?.getBoundingClientRect().width ?? 400;
+    // Pinned to the right: dragging left makes it wider.
+    const move = (e: PointerEvent) => this.width.set(clampPanelWidth(startW + startX - e.clientX));
+    const up = () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      document.body.classList.remove('sp-resizing');
+      const w = this.width();
+      if (w !== null) localStorage.setItem(PANEL_WIDTH_KEY, String(w));
+    };
+    document.body.classList.add('sp-resizing');
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+  }
+
+  resetWidth(): void {
+    this.width.set(null);
+    localStorage.removeItem(PANEL_WIDTH_KEY);
+  }
+
   readonly society = input.required<Society>();
   /** Every society, for moving a project from one to another. */
   readonly societies = input<Society[]>([]);
@@ -1474,4 +1507,18 @@ function toggle(set: Set<string>, name: string): Set<string> {
   if (next.has(name)) next.delete(name);
   else next.add(name);
   return next;
+}
+
+const PANEL_WIDTH_KEY = 'av.societyPanelWidth';
+const MIN_PANEL_WIDTH = 280;
+
+/** Wide enough for its forms, never so wide the village disappears. */
+function clampPanelWidth(px: number): number {
+  const max = Math.max(MIN_PANEL_WIDTH, Math.round(window.innerWidth * 0.9));
+  return Math.min(max, Math.max(MIN_PANEL_WIDTH, Math.round(px)));
+}
+
+function readPanelWidth(): number | null {
+  const n = Number(localStorage.getItem(PANEL_WIDTH_KEY));
+  return n > 0 ? clampPanelWidth(n) : null;
 }

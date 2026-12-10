@@ -21,7 +21,7 @@ import {
   output,
   signal,
 } from '@angular/core';
-import type { FileDiffReply, ReadFileReply, Reply, TreeFile, TreeReply } from './protocol';
+import type { BranchCommit, CommitsReply, DiffRange, FileDiffReply, ReadFileReply, Reply, TreeFile, TreeReply } from './protocol';
 import { MAX_ROWS, buildTree, expandedForChanges, flatten, type TreeRow } from './tree';
 import { VillageService } from './village.service';
 
@@ -67,6 +67,27 @@ const STATUS_LABEL: Record<string, string> = {
     <header class="dm-head">
       <span class="dm-title">Modifications</span>
       <span class="dm-branch">{{ branch() }}</span>
+      <!-- Which slice of the branch: everything, the commits, the work in progress, or one commit. -->
+      <select
+        class="dm-range"
+        aria-label="Quelles modifications voir"
+        title="Quelles modifications voir"
+        [value]="range()"
+        (change)="setRange($any($event.target).value, $event)"
+      >
+        <option value="all">Tout depuis la base (commits + en cours)</option>
+        <option value="committed">Seulement les commits de la branche</option>
+        <option value="uncommitted">Seulement le travail en cours (pas commité)</option>
+        @if (commits().length) {
+          <optgroup label="Un seul commit">
+            @for (c of commits(); track c.sha) {
+              <option [value]="'commit:' + c.sha">
+                {{ c.short }} · {{ c.folder ? '[' + c.folder + '] ' : '' }}{{ c.subject }}
+              </option>
+            }
+          </optgroup>
+        }
+      </select>
       <span class="dm-sum">{{ summary() }}</span>
       <!-- The review is done: on to the commit, then the pull request. -->
       <button
@@ -207,6 +228,9 @@ export class DiffModalComponent implements OnInit {
   readonly error = signal('');
   readonly branch = signal('');
   readonly files = signal<TreeFile[]>([]);
+  /** The slice of the branch on screen; everything, until one picks otherwise. */
+  readonly range = signal<DiffRange>('all');
+  readonly commits = signal<BranchCommit[]>([]);
   readonly truncated = signal(false);
   readonly total = signal(0);
 
@@ -398,11 +422,29 @@ export class DiffModalComponent implements OnInit {
     void this.load();
   }
 
-  private async load(): Promise<void> {
+  /** Another slice of the branch: the tree's marks and the diff follow. */
+  setRange(value: string, ev?: Event): void {
+    if (value === this.range()) return;
+    if (this.dirty() && !confirm('Des modifications ne sont pas enregistrées. Changer de vue quand même ?')) {
+      if (ev?.target) (ev.target as HTMLSelectElement).value = this.range();
+      return;
+    }
+    this.editing.set(false);
+    this.range.set(value as DiffRange);
+    void this.load({ keep: this.selected() });
+  }
+
+  private async loadCommits(): Promise<void> {
+    const r = await this.village.send<CommitsReply>({ type: 'manager:commits', managerId: this.managerId() });
+    this.commits.set(r.ok ? (r.commits ?? []) : []);
+  }
+
+  private async load({ keep = '' } = {}): Promise<void> {
     this.loading.set(true);
     const r = await this.village.send<TreeReply>({
       type: 'manager:tree',
       managerId: this.managerId(),
+      ...this.rangeArg(),
     });
     this.loading.set(false);
     if (!r.ok) {
@@ -417,14 +459,26 @@ export class DiffModalComponent implements OnInit {
     // Open the way to the work, and nothing else.
     this.expanded.set(expandedForChanges(this.tree()));
 
-    // Then show the first change, so the panel is never blank on arrival.
-    const first = (r.files ?? []).find((f) => f.status);
-    if (first) void this.openFile(first.path);
+    // Stay on the file being read if this slice touches it; else the first change.
+    const changed = (r.files ?? []).filter((f) => f.status);
+    const next = changed.find((f) => f.path === keep) ?? changed[0];
+    if (next) void this.openFile(next.path);
+    else if (keep) {
+      this.selected.set('');
+      this.lines.set([]);
+    }
+    // After the first diff is asked for: the list of commits is not urgent.
+    if (!keep) void this.loadCommits();
+  }
+
+  /** Sent only when not the default, so older daemons and messages stay the same. */
+  private rangeArg(): { range?: DiffRange } {
+    return this.range() === 'all' ? {} : { range: this.range() };
   }
 
   /** The tree again, quietly: after a save, its counts have moved. */
   private async refreshTree(): Promise<void> {
-    const r = await this.village.send<TreeReply>({ type: 'manager:tree', managerId: this.managerId() });
+    const r = await this.village.send<TreeReply>({ type: 'manager:tree', managerId: this.managerId(), ...this.rangeArg() });
     if (r.ok) this.files.set(r.files ?? []);
   }
 
@@ -441,6 +495,7 @@ export class DiffModalComponent implements OnInit {
       managerId: this.managerId(),
       path,
       full: this.full(),
+      ...this.rangeArg(),
     });
     // Another file was chosen meanwhile: this answer is stale.
     if (this.selected() !== path) return;

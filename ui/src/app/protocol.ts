@@ -232,8 +232,9 @@ export type OutboundMessage =
   | { type: 'manager:wake'; managerId: string }
   | { type: 'manager:summary'; managerId: string }
   | { type: 'manager:changes'; managerId: string }
-  | { type: 'manager:tree'; managerId: string }
-  | { type: 'manager:fileDiff'; managerId: string; path: string; full?: boolean }
+  | { type: 'manager:tree'; managerId: string; range?: DiffRange }
+  | { type: 'manager:fileDiff'; managerId: string; path: string; full?: boolean; range?: DiffRange }
+  | { type: 'manager:commits'; managerId: string }
   | { type: 'manager:readFile'; managerId: string; path: string }
   | { type: 'manager:writeFile'; managerId: string; path: string; content: string; hash: string }
   | { type: 'delivery:status'; managerId: string }
@@ -523,6 +524,22 @@ export interface TreeReply extends Reply {
   files?: TreeFile[];
   truncated?: boolean;
   total?: number;
+}
+
+/** Which slice of a branch a diff shows. */
+export type DiffRange = 'all' | 'committed' | 'uncommitted' | `commit:${string}`;
+
+export interface BranchCommit {
+  sha: string;
+  short: string;
+  date: string;
+  subject: string;
+  /** The project's folder, in a mission of several projects. */
+  folder: string;
+}
+
+export interface CommitsReply extends Reply {
+  commits?: BranchCommit[];
 }
 
 export interface FileDiffReply extends Reply {

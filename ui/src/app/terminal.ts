@@ -53,8 +53,16 @@ const THEME = {
   host: {
     class: 'term-panel',
     '[hidden]': '!current()',
+    '[style.height.px]': 'height()',
   },
   template: `
+    <!-- Drag to make the panel taller or shorter; double-click goes back to the default. -->
+    <div
+      class="term-split"
+      title="tirer pour agrandir ou réduire · double-clic : taille normale"
+      (pointerdown)="startResize($event)"
+      (dblclick)="resetHeight()"
+    ></div>
     <header>
       <!-- Which society this manager belongs to: the mission alone never said. -->
       @if (societyName()) {
@@ -213,9 +221,16 @@ export class TerminalComponent implements AfterViewInit, OnDestroy {
   readonly showDelivery = signal(false);
   readonly showAgents = signal(false);
 
+  /** Null means the stylesheet's default height. Remembered between visits. */
+  readonly height = signal<number | null>(readHeight());
+
   private term: Terminal | null = null;
   private fit: FitAddon | null = null;
-  private readonly onResize = () => this.refit();
+  private readonly onResize = () => {
+    const h = this.height();
+    if (h !== null) this.height.set(clampHeight(h));
+    this.refit();
+  };
 
   ngAfterViewInit(): void {
     const term = new Terminal({
@@ -310,6 +325,40 @@ export class TerminalComponent implements AfterViewInit, OnDestroy {
     this.term?.focus();
   }
 
+  // ------------------------------------------------------------- the panel's height
+  startResize(ev: PointerEvent): void {
+    ev.preventDefault();
+    const startY = ev.clientY;
+    const startH = (ev.currentTarget as HTMLElement).parentElement?.getBoundingClientRect().height ?? 0;
+    let frame = 0;
+    const move = (e: PointerEvent) => {
+      // Dragging up makes the panel taller: it is pinned to the bottom.
+      this.height.set(clampHeight(startH + startY - e.clientY));
+      // Only the local fit while dragging; the PTY learns its size once, at the end.
+      if (!frame) frame = requestAnimationFrame(() => {
+        frame = 0;
+        try { this.fit?.fit(); } catch { /* mid-layout */ }
+      });
+    };
+    const up = () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      document.body.classList.remove('term-resizing');
+      const h = this.height();
+      if (h !== null) localStorage.setItem(HEIGHT_KEY, String(h));
+      this.refit();
+    };
+    document.body.classList.add('term-resizing');
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+  }
+
+  resetHeight(): void {
+    this.height.set(null);
+    localStorage.removeItem(HEIGHT_KEY);
+    requestAnimationFrame(() => this.refit());
+  }
+
   /** Closing detaches. It never kills: the daemon owns the session. */
   close(): void {
     this.current.set(null);
@@ -396,4 +445,18 @@ export class TerminalComponent implements AfterViewInit, OnDestroy {
     }
     this.close();
   }
+}
+
+const HEIGHT_KEY = 'av.termHeight';
+const MIN_HEIGHT = 160;
+
+/** Tall enough for a few lines, never so tall the header goes off screen. */
+function clampHeight(px: number): number {
+  const max = Math.max(MIN_HEIGHT, window.innerHeight - 40);
+  return Math.min(max, Math.max(MIN_HEIGHT, Math.round(px)));
+}
+
+function readHeight(): number | null {
+  const n = Number(localStorage.getItem(HEIGHT_KEY));
+  return n > 0 ? clampHeight(n) : null;
 }

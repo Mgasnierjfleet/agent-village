@@ -38,6 +38,7 @@ import {
 	summarise,
 	changedFiles,
 	projectTree,
+	branchCommits,
 	fileDiff,
 	readWorkFile,
 	writeWorkFile,
@@ -847,12 +848,12 @@ export function memberTargets(db, member) {
 	}));
 }
 
-export async function memberChanges(db, member) {
+export async function memberChanges(db, member, { range = 'all' } = {}) {
 	const targets = memberTargets(db, member);
 	if (!targets.length) return { ok: false, error: 'aucun projet dans cette mission' };
 	const files = [];
 	for (const t of targets) {
-		const r = await changedFiles({ worktreePath: t.worktreePath, base: t.base });
+		const r = await changedFiles({ worktreePath: t.worktreePath, base: t.base, range });
 		if (!r.ok) continue;
 		for (const f of r.files) files.push({ ...f, path: t.prefix + f.path });
 	}
@@ -860,14 +861,14 @@ export async function memberChanges(db, member) {
 	return { ok: true, base: targets.length === 1 ? targets[0].base : 'base de chaque projet', files };
 }
 
-export async function memberTree(db, member) {
+export async function memberTree(db, member, { range = 'all' } = {}) {
 	const targets = memberTargets(db, member);
 	if (!targets.length) return { ok: false, error: 'aucun projet dans cette mission' };
 	const files = [];
 	let truncated = false;
 	let total = 0;
 	for (const t of targets) {
-		const r = await projectTree({ worktreePath: t.worktreePath, base: t.base });
+		const r = await projectTree({ worktreePath: t.worktreePath, base: t.base, range });
 		if (!r.ok) continue;
 		truncated ||= r.truncated;
 		total += r.total;
@@ -882,6 +883,20 @@ export async function memberTree(db, member) {
 	};
 }
 
+/** The commits of the mission's branch, every project, newest first. */
+export async function memberCommits(db, member) {
+	const targets = memberTargets(db, member);
+	if (!targets.length) return { ok: false, error: 'aucun projet dans cette mission' };
+	const commits = [];
+	for (const t of targets) {
+		for (const c of await branchCommits({ worktreePath: t.worktreePath, base: t.base })) {
+			commits.push({ ...c, folder: t.prefix ? t.folder : '' });
+		}
+	}
+	commits.sort((a, b) => b.date.localeCompare(a.date));
+	return { ok: true, commits };
+}
+
 /** The project a mission-relative path is in, and the path inside it. */
 function targetFor(db, member, rel) {
 	if (typeof rel !== 'string' || !rel) return null;
@@ -889,10 +904,10 @@ function targetFor(db, member, rel) {
 	return t ? { t, inner: rel.slice(t.prefix.length) } : null;
 }
 
-export async function memberFileDiff(db, member, rel, { full = false } = {}) {
+export async function memberFileDiff(db, member, rel, { full = false, range = 'all' } = {}) {
 	const at = targetFor(db, member, rel);
 	if (!at) return { ok: false, error: 'chemin hors de la mission' };
-	const r = await fileDiff({ worktreePath: at.t.worktreePath, base: at.t.base, rel: at.inner, full });
+	const r = await fileDiff({ worktreePath: at.t.worktreePath, base: at.t.base, rel: at.inner, full, range });
 	return r.ok ? { ...r, path: rel } : r;
 }
 
