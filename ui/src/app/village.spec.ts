@@ -17,6 +17,7 @@ import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { Manager, Society, Subagent } from './protocol';
 import { SocietyComponent } from './society';
+import { layout } from './pixel/layout';
 
 function subagent(id: string, state: Subagent['state'] = 'working'): Subagent {
   return {
@@ -243,5 +244,21 @@ describe('la réconciliation du village', () => {
     fixture.componentRef.setInput('society', society([permitting]));
     fixture.detectChanges();
     expect(fixture.nativeElement.querySelector('.bubble-txt').textContent.trim()).toBe('!');
+  });
+});
+
+describe('la place des équipes', () => {
+  it('ne bouge pas quand l’autre équipe devient la plus active', () => {
+    const a = manager('a', [], 'working', { missionId: 'mA' });
+    const b = manager('b', [], 'working', { missionId: 'mB' });
+    const missions = [
+      { id: 'mA', text: 'A', branch: 'a', dir: '', legacy: false, projects: [] },
+      { id: 'mB', text: 'B', branch: 'b', dir: '', legacy: false, projects: [] },
+    ];
+    const order = (managers: Manager[]) =>
+      [...layout([{ ...society(managers), missions }]).islands].sort((x, y) => x.y - y.y || x.x - y.x).map((i) => i.id);
+    // The daemon lists the most recently active member first: a, then b.
+    expect(order([b, a])).toEqual(order([a, b]));
+    expect(order([a, b])).toEqual(['mA', 'mB']);
   });
 });

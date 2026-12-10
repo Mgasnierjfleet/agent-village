@@ -204,7 +204,16 @@ function teams(society: Society): { id: string; name: string; members: Manager[]
     list.push(m);
     groups.set(key, list);
   }
-  return [...groups.entries()].map(([id, members]) => {
+  /*
+   * A fixed order: the missions in the order they were created, then any
+   * loose member by id. Never the members' own order, which follows who was
+   * active last and made two busy teams swap places at every tick.
+   */
+  const rank = new Map((society.missions ?? []).map((m, i) => [m.id, i]));
+  const entries = [...groups.entries()].sort(
+    ([a], [b]) => (rank.get(a) ?? Infinity) - (rank.get(b) ?? Infinity) || a.localeCompare(b),
+  );
+  return entries.map(([id, members]) => {
     members.sort((a, b) => {
       const ra = a.role === 'manager' ? 0 : 1;
       const rb = b.role === 'manager' ? 0 : 1;
