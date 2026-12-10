@@ -246,7 +246,7 @@ test('waking a member gives its role back', async () => {
 	assert.ok(extra.includes('--append-system-prompt'));
 	// The same extras compose with a resume and keep the variadics closed.
 	const args = buildArgs({ sessionId: 's', mission: '', label: 'x', extra });
-	assert.equal(args.at(-1), 'manual', 'an empty prompt is omitted, not passed as ""');
+	assert.equal(args.at(-1), 'auto', 'an empty prompt is omitted, not passed as ""');
 });
 
 // ------------------------------------------------------------ what changed

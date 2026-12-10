@@ -112,7 +112,7 @@ test('the launch never bypasses permissions', () => {
 	// blockers this product exists to show.
 	assert.ok(!joined.includes('dangerously'), joined);
 	assert.ok(!joined.includes('bypassPermissions'), joined);
-	assert.ok(joined.includes('--permission-mode manual'));
+	assert.ok(joined.includes('--permission-mode auto'));
 	assert.equal(args[0], '--session-id');
 	assert.equal(args[1], 'uuid');
 	assert.equal(args[args.length - 1], 'do a thing');

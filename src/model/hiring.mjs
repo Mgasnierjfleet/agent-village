@@ -21,7 +21,7 @@ import path from 'node:path';
 import { createWorktree } from '../git/worktree.mjs';
 import { worktreesRoot as worktreesRootOf } from '../git/roots.mjs';
 import { git } from '../git/repo.mjs';
-import { resolveClaudeBin, sanitizedEnv, buildArgs, transcriptExists } from '../claude/session.mjs';
+import { resolveClaudeBin, sanitizedEnv, buildArgs, transcriptExists, PERMISSION_MODE } from '../claude/session.mjs';
 
 const newId = () => crypto.randomBytes(6).toString('hex');
 
@@ -189,7 +189,7 @@ export async function wakeManager({ db, ptys, managerId, extra = [], hasTranscri
 		// answered "No", a crash at boot) has nothing to resume: `--resume`
 		// would fail. It starts again under the same id, on its original task.
 		args: hasTranscript(m.sessionId)
-			? ['--resume', m.sessionId, ...extra, '--permission-mode', 'manual']
+			? ['--resume', m.sessionId, ...extra, '--permission-mode', PERMISSION_MODE]
 			: buildArgs({ sessionId: m.sessionId, mission: m.mission, label: String(m.mission ?? '').slice(0, 40), extra }),
 		cwd: m.worktreePath,
 		env,
